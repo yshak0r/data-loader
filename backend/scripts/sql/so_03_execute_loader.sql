@@ -29,7 +29,11 @@
 --
 -- Tables populated (nothing else is written):
 --   SALES_ORDER_HEADERS, SALES_ORDER_LINES, SALES_ORDER_LINE_DETAILS,
---   SALES_ORDER_LINE_QTYS, SALES_ORDER_LINE_DETAIL_QTYS
+--   SALES_ORDER_LINE_QTYS, SALES_ORDER_LINE_DETAIL_QTYS,
+--   SALES_ORDER_HISTORY (ONE row per order: the NEW_ORDER audit row, ORDER_LINE_NUMBER = 0,
+--     exactly what the application writes when an order is created; lines get no history row
+--     at creation. Written only when SALES_ORDER_AUDIT_CODES(NEW_ORDER).SO_AUDIT_LOG = 'Y'.
+--     It is inside the order's transaction: if it fails, the whole order is rolled back.)
 --   plus, from FIN.KAS_SO_EXPORT_LOADS (section 7, record by record, validated rows only):
 --   SOP_ORDER_HEADER_EXP_DETAILS, SALES_ORDER_EXPORT_NOTES
 --
@@ -53,6 +57,8 @@
 --     by more than one customer/reference group.
 --   * Prices / freight come from the CSV staging values only.
 --   * SALES_ORDER_HEADERS.EDI_ORDER (Y/N) is populated from KAS_SO_LOADS.EDI_ORDER.
+--   * SALES_ORDER_HEADERS.TP_PROMOTIONS_IN_USE: 'N' when CUSTOMERS.TP_DISABLE_PROMOTIONS = 'Y';
+--     otherwise AR_CONTROLS.TP_PROMOTIONS_IN_USE of the division (default 'Y' if not set).
 --   * IC demand / reservations / commitments are NOT written (IC engine owns them).
 --   * Serialized with the validator and CLEAR_SO_TABLES by an application lock
 --     (session-owned, released at the end).
@@ -69,7 +75,7 @@
 --          collision) fail that order BEFORE anything is written. All such lines are
 --          found in one pass, so one run reports every one of them.
 --       2. Every remaining order is loaded in its OWN transaction (TRY/CATCH): the header
---          first, then the lines ONE STAGING RECORD AT A TIME (SALES_ORDER_LINES,
+--          first, then its SALES_ORDER_HISTORY (NEW_ORDER) row, then the lines ONE STAGING RECORD AT A TIME (SALES_ORDER_LINES,
 --          SALES_ORDER_LINE_DETAILS, SALES_ORDER_LINE_QTYS, SALES_ORDER_LINE_DETAIL_QTYS);
 --          each record is marked 'P' in the same transaction.
 --       3. The first record that fails stops its order: the transaction is rolled back (no
@@ -875,7 +881,8 @@ WHERE EXISTS (SELECT 1 FROM #FAILED F WHERE F.GROUP_KEY = L.GROUP_KEY AND F.ROOT
 
 -- ----------------------------------------------------------------------------
 -- 5. LOAD, RECORD BY RECORD (same approach as Complete_Loader_Tracked.sql)
---      Each order is ONE transaction. Inside it the header is written first, then the lines ONE
+--      Each order is ONE transaction. Inside it the header is written first, then its SALES_ORDER_HISTORY
+--      (NEW_ORDER) row, then the lines ONE
 --      STAGING RECORD AT A TIME (SALES_ORDER_LINES, SALES_ORDER_LINE_DETAILS, SALES_ORDER_LINE_QTYS,
 --      SALES_ORDER_LINE_DETAIL_QTYS); each record is marked 'P' in the same transaction.
 --      The first record that fails stops its order: the transaction is rolled back (nothing of the
@@ -908,6 +915,7 @@ FROM #LINES L;
 
 ALTER TABLE #LOAD_TRACK ADD
     SALES_ORDER_HEADERS          VARCHAR(15)    NOT NULL DEFAULT 'NOT_REQUIRED',   -- order level: same value on every line of the order
+    SALES_ORDER_HISTORY          VARCHAR(15)    NOT NULL DEFAULT 'NOT_REQUIRED',   -- order level (NEW_ORDER row); stays NOT_REQUIRED when the audit log flag is not 'Y'
     SALES_ORDER_LINES            VARCHAR(15)    NOT NULL DEFAULT 'NOT_REQUIRED',
     SALES_ORDER_LINE_DETAILS     VARCHAR(15)    NOT NULL DEFAULT 'NOT_REQUIRED',
     SALES_ORDER_LINE_QTYS        VARCHAR(15)    NOT NULL DEFAULT 'NOT_REQUIRED',
@@ -921,10 +929,15 @@ ALTER TABLE #LOAD_TRACK ADD
 
 INSERT INTO #LOAD_TRACK
     (ID, COMPANY_CODE, DIVISION, ORDER_NUMBER, LINE_NO, PART_CODE,
-     SALES_ORDER_HEADERS, SALES_ORDER_LINES, SALES_ORDER_LINE_DETAILS, SALES_ORDER_LINE_QTYS, SALES_ORDER_LINE_DETAIL_QTYS,
+     SALES_ORDER_HEADERS, SALES_ORDER_HISTORY, SALES_ORDER_LINES, SALES_ORDER_LINE_DETAILS, SALES_ORDER_LINE_QTYS, SALES_ORDER_LINE_DETAIL_QTYS,
      FINAL_STATUS, FAIL_TABLE, ERROR_MESSAGE, PROCESSED_AT)
 SELECT L.ID, L.COMPANY_CODE, L.DIVISION, L.ORDER_NUMBER, L.LINE_NO, L.PART_CODE,
        CASE WHEN F.ID IS NULL THEN 'PENDING' ELSE 'NOT_ATTEMPTED' END,
+       CASE WHEN F.ID IS NOT NULL THEN 'NOT_ATTEMPTED'
+            WHEN EXISTS (SELECT 1 FROM FIN.SALES_ORDER_AUDIT_CODES AC
+                         WHERE AC.COMPANY_CODE = L.COMPANY_CODE AND AC.DIVISION = L.DIVISION
+                           AND AC.ORDER_AUDIT_CODE = 'NEW_ORDER' AND AC.SO_AUDIT_LOG = 'Y')
+                 THEN 'PENDING' ELSE 'NOT_REQUIRED' END,
        CASE WHEN F.ID IS NULL THEN 'PENDING' ELSE 'NOT_ATTEMPTED' END,
        CASE WHEN F.ID IS NULL THEN 'PENDING' ELSE 'NOT_ATTEMPTED' END,
        CASE WHEN F.ID IS NULL THEN 'PENDING' ELSE 'NOT_ATTEMPTED' END,
@@ -952,7 +965,7 @@ DECLARE @OSeq BIGINT = 0, @ONext BIGINT,
         @LNo BIGINT, @CurId INT, @FirstId INT, @RootId INT,
         @Step SYSNAME, @FailStep SYSNAME, @Bad SYSNAME, @Committed BIT,
         @ErrNum INT, @ErrLine INT, @ErrMsg NVARCHAR(4000), @FullMsg NVARCHAR(4000), @VMsg NVARCHAR(2048),
-        @OrdLines INT, @OrdQtyRows INT, @ExpQty INT, @N INT;
+        @OrdLines INT, @OrdQtyRows INT, @ExpQty INT, @ExpHist INT, @N INT;
 
 -- Survives ROLLBACK (unlike temp tables): the steps of the current order that completed.
 -- ID = staging record (0 = the order header).
@@ -986,6 +999,12 @@ BEGIN
     WHERE L.COMPANY_CODE = @UC AND L.DIVISION = @UD AND L.ORDER_NUMBER = @UO
     ORDER BY L.LINE_NO;
 
+    -- SALES_ORDER_HISTORY: 1 row (NEW_ORDER) when the audit code exists and is logged, else none
+    SET @ExpHist = CASE WHEN EXISTS (SELECT 1 FROM FIN.SALES_ORDER_AUDIT_CODES AC
+                                     WHERE AC.COMPANY_CODE = @UC AND AC.DIVISION = @UD
+                                       AND AC.ORDER_AUDIT_CODE = 'NEW_ORDER' AND AC.SO_AUDIT_LOG = 'Y')
+                        THEN 1 ELSE 0 END;
+
     BEGIN TRY
         -- ================= TRANSACTION FOR THIS ORDER =================
         BEGIN TRANSACTION;
@@ -1007,7 +1026,7 @@ INSERT INTO FIN.SALES_ORDER_HEADERS
  SYS_CURRENCY_FIXED_FLAG, SYS_BASE_CURRENCY, SYS_CURRENCY_DATE,
  DELIVERY_INSTRUCTIONS, SHIP_METHOD, SYS_DELIVERY_DATE, SYS_SHIPPING_DATE,
  SOP_SHIPPING_TERMS_CODE, MP_SHIPPING_CUSTOMER, MP_INVOICE_CUSTOMER,
- BROKER_CODE, LOCATION, SALES_ANALYSIS_GROUP, COST_CENTER, EDI_ORDER)
+ BROKER_CODE, LOCATION, SALES_ANALYSIS_GROUP, COST_CENTER, EDI_ORDER, TP_PROMOTIONS_IN_USE)
 SELECT
        O.COMPANY_CODE,
        O.DIVISION,
@@ -1065,7 +1084,14 @@ SELECT
        CA.CUSTOMER_GROUP,
        CASE WHEN ISNULL(CC.COST_CENTER_ON_ORDER_TYPE, 'N') = 'Y'
             THEN COALESCE(SOT.COST_CENTER, '') ELSE '' END,
-       O.EDI_ORDER
+       O.EDI_ORDER,
+       -- TP promotions flag (logic from sop_t_order_maintenance.dml):
+       --   customer level TP_DISABLE_PROMOTIONS = 'Y'  -> 'N' (overrides the division)
+       --   otherwise                                  -> AR_CONTROLS.TP_PROMOTIONS_IN_USE (division level),
+       --                                                 defaulting to 'Y' when AR_CONTROLS has no value
+       CASE WHEN ISNULL(C.TP_DISABLE_PROMOTIONS, 'N') = 'Y' THEN 'N'
+            WHEN ISNULL(AC.TP_PROMOTIONS_IN_USE, 'Y') = 'Y' THEN 'Y'
+            ELSE 'N' END
 FROM #SO_ORDERS O
 JOIN (SELECT COMPANY_CODE, DIVISION, ORDER_NUMBER,
              SUM(WEIGHT_HDR)     AS WEIGHT_TOTAL,
@@ -1092,10 +1118,65 @@ LEFT JOIN FIN.SALES_ORDER_TYPES SOT
  AND SOT.SALES_ORDER_TYPE  = C.SALES_ORDER_TYPE
 LEFT JOIN FIN.COMPANY_CONTROLS CC
   ON CC.COMPANY_CODE = O.COMPANY_CODE
+LEFT JOIN FIN.AR_CONTROLS AC
+  ON AC.COMPANY_CODE = O.COMPANY_CODE
+ AND AC.DIVISION     = O.DIVISION
 WHERE O.COMPANY_CODE = @UC AND O.DIVISION = @UD AND O.ORDER_NUMBER = @UO;
         SET @N = @@ROWCOUNT;
         IF @N <> 1 THROW 50010, 'The sales order header was not created.', 1;
         INSERT INTO @STEPS (ID, TBL) VALUES (0, N'SALES_ORDER_HEADERS');
+
+        -- ---- history (one NEW_ORDER row for the order, line number 0), values read back from the header just written ----
+        IF @ExpHist = 1
+        BEGIN
+            SET @Step  = N'SALES_ORDER_HISTORY';
+            SET @CurId = @FirstId;
+
+INSERT INTO FIN.SALES_ORDER_HISTORY
+(COMPANY_CODE, DIVISION, ORDER_NUMBER, ORDER_LINE_NUMBER, ORDER_AUDIT_CODE, DESCRIPTION, CREATION_DATE,
+ PART_CODE, WAREHOUSE, DELIVERY_ADDRESS_CODE, SALES_PRICE, LINE_DISCOUNT, ORDER_QUANTITY, MOVEMENT_QTY,
+ PICKING_LIST_NUMBER, USER_ID, SALES_ORDER_DETAIL_DESCRIPTION, UNIT_SALES, UNIT_PRICE, CUSTOMER_NUMBER,
+ IC_LOT_NUMBER, SHIPPING_REQUIREMENT_NUMBER, TM_VEHICLE_ID, RCS_CONVERSION_STATUS, PRICING_METHOD,
+ SALES_PRICE_INC_TAX, CUSTOMER_REFERENCE, DELIVERY_INSTRUCTIONS, SOP_SHIPPING_TERMS_CODE,
+ SYS_DELIVERY_DATE, SYS_SHIPPING_DATE, SYS_MOT_CODE, NOTES, SYS_TRANS_TERM_CODE, SOP_COMMENT,
+ PRICE_TYPE_DESCRIPTION, CREDIT_STATUS_CODE)
+SELECT H.COMPANY_CODE, H.DIVISION, H.ORDER_NUMBER,
+       0,                              
+       AC.ORDER_AUDIT_CODE,           
+       AC.DESCRIPTION,                 
+       GETDATE(),
+       NULL,                           
+       '',                             
+       H.DELIVERY_ADDRESS_CODE,
+       0, 0, 0,                        
+       NULL, NULL,                     
+       LEFT(SUSER_NAME(), 20),         
+       NULL, NULL, NULL,               
+       H.CUSTOMER_NUMBER,
+       '', 0, '', '',                  
+       1,                              
+       0,                              
+       H.CUSTOMER_REFERENCE,
+       '',                             
+       ISNULL(H.SOP_SHIPPING_TERMS_CODE, ''),
+       ISNULL(H.SYS_DELIVERY_DATE, '1858-11-17'),
+       ISNULL(H.SYS_SHIPPING_DATE, '1858-11-17'),
+       '',                             
+       ' ',                            
+       '',                             
+       NULL, NULL,                     
+       ' '                             
+FROM FIN.SALES_ORDER_HEADERS H
+JOIN FIN.SALES_ORDER_AUDIT_CODES AC
+  ON AC.COMPANY_CODE     = H.COMPANY_CODE
+ AND AC.DIVISION         = H.DIVISION
+ AND AC.ORDER_AUDIT_CODE = 'NEW_ORDER'
+ AND AC.SO_AUDIT_LOG     = 'Y'
+WHERE H.COMPANY_CODE = @UC AND H.DIVISION = @UD AND H.ORDER_NUMBER = @UO;
+            SET @N = @@ROWCOUNT;
+            IF @N <> 1 THROW 50017, 'The sales order history row (NEW_ORDER) was not created.', 1;
+            INSERT INTO @STEPS (ID, TBL) VALUES (0, N'SALES_ORDER_HISTORY');
+        END;
 
         -- ---- lines, one staging record at a time ----
         WHILE 1 = 1
@@ -1285,6 +1366,11 @@ WHERE L.ID = @CurId AND (Q.SEQ = 1 OR L.CAT <> 'SN');
                     WHERE T.COMPANY_CODE = @UC AND T.DIVISION = @UD AND T.ORDER_NUMBER = @UO) AS ACTUAL,
                    1 AS EXPECTED
             UNION ALL
+            SELECT N'SALES_ORDER_HISTORY',
+                   (SELECT COUNT(*) FROM FIN.SALES_ORDER_HISTORY T
+                    WHERE T.COMPANY_CODE = @UC AND T.DIVISION = @UD AND T.ORDER_NUMBER = @UO),
+                   @ExpHist
+            UNION ALL
             SELECT N'SALES_ORDER_LINES',
                    (SELECT COUNT(*) FROM FIN.SALES_ORDER_LINES T
                     WHERE T.COMPANY_CODE = @UC AND T.DIVISION = @UD AND T.ORDER_NUMBER = @UO),
@@ -1320,6 +1406,7 @@ WHERE L.ID = @CurId AND (Q.SEQ = 1 OR L.CAT <> 'SN');
         -- tracker: everything of this order is committed
         UPDATE T
         SET SALES_ORDER_HEADERS          = CASE WHEN SALES_ORDER_HEADERS          = 'PENDING' THEN 'SUCCESS' ELSE SALES_ORDER_HEADERS          END,
+            SALES_ORDER_HISTORY          = CASE WHEN SALES_ORDER_HISTORY          = 'PENDING' THEN 'SUCCESS' ELSE SALES_ORDER_HISTORY          END,
             SALES_ORDER_LINES            = CASE WHEN SALES_ORDER_LINES            = 'PENDING' THEN 'SUCCESS' ELSE SALES_ORDER_LINES            END,
             SALES_ORDER_LINE_DETAILS     = CASE WHEN SALES_ORDER_LINE_DETAILS     = 'PENDING' THEN 'SUCCESS' ELSE SALES_ORDER_LINE_DETAILS     END,
             SALES_ORDER_LINE_QTYS        = CASE WHEN SALES_ORDER_LINE_QTYS        = 'PENDING' THEN 'SUCCESS' ELSE SALES_ORDER_LINE_QTYS        END,
@@ -1355,6 +1442,10 @@ WHERE L.ID = @CurId AND (Q.SEQ = 1 OR L.CAT <> 'SN');
             SET SALES_ORDER_HEADERS = CASE WHEN T.SALES_ORDER_HEADERS <> 'PENDING' THEN T.SALES_ORDER_HEADERS
                     WHEN @FailStep = N'SALES_ORDER_HEADERS' THEN 'FAILED'
                     WHEN EXISTS (SELECT 1 FROM @STEPS S WHERE S.ID = 0 AND S.TBL = N'SALES_ORDER_HEADERS') THEN 'ROLLED_BACK'
+                    ELSE 'NOT_ATTEMPTED' END,
+                SALES_ORDER_HISTORY = CASE WHEN T.SALES_ORDER_HISTORY <> 'PENDING' THEN T.SALES_ORDER_HISTORY
+                    WHEN @FailStep = N'SALES_ORDER_HISTORY' THEN 'FAILED'
+                    WHEN EXISTS (SELECT 1 FROM @STEPS S WHERE S.ID = 0 AND S.TBL = N'SALES_ORDER_HISTORY') THEN 'ROLLED_BACK'
                     ELSE 'NOT_ATTEMPTED' END,
                 SALES_ORDER_LINES = CASE WHEN T.SALES_ORDER_LINES <> 'PENDING' THEN T.SALES_ORDER_LINES
                     WHEN T.ID = @RootId AND @FailStep = N'SALES_ORDER_LINES' THEN 'FAILED'
