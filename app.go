@@ -56,6 +56,12 @@ func (a *App) CloseWindow() {
 // Database Connection & Profile Bridge
 func (a *App) ConnectDatabase(cfg models.DatabaseConfig) models.ConnectionResult {
 	ok, msg, latency := a.dbManager.Connect(a.ctx, cfg)
+	if ok {
+		for _, dom := range []string{"inventory", "sales_orders"} {
+			script := a.scriptsMgr.GetScriptContent(dom, scripts.SlotCreateTable)
+			_, _ = a.dbManager.EnsureTableExistsWithScript(a.ctx, dom, script)
+		}
+	}
 	return models.ConnectionResult{
 		Success:   ok,
 		Message:   msg,
@@ -82,7 +88,8 @@ func (a *App) DisconnectDatabase() bool {
 }
 
 func (a *App) DropStagingTable(domain string) models.TableResult {
-	ok, msg := a.dbManager.DropStagingTable(a.ctx, domain)
+	script := a.scriptsMgr.GetScriptContent(domain, scripts.SlotCreateTable)
+	ok, msg := a.dbManager.DropStagingTablesWithScript(a.ctx, domain, script)
 	if ok {
 		runtime.EventsEmit(a.ctx, "dcload:countsUpdated", map[string]string{"domain": domain, "op": "drop_table"})
 	}
@@ -93,15 +100,15 @@ func (a *App) DropStagingTable(domain string) models.TableResult {
 }
 
 func (a *App) EnsureTableExistsWithOptions(domain string, dropFirst bool) models.TableResult {
+	script := a.scriptsMgr.GetScriptContent(domain, scripts.SlotCreateTable)
 	if dropFirst {
-		if ok, msg := a.dbManager.DropStagingTable(a.ctx, domain); !ok {
+		if ok, msg := a.dbManager.DropStagingTablesWithScript(a.ctx, domain, script); !ok {
 			return models.TableResult{
 				Success: false,
 				Message: fmt.Sprintf("Failed to drop existing table before create: %s", msg),
 			}
 		}
 	}
-	script := a.scriptsMgr.GetScriptContent(domain, scripts.SlotCreateTable)
 	ok, msg := a.dbManager.EnsureTableExistsWithScript(a.ctx, domain, script)
 	if ok {
 		runtime.EventsEmit(a.ctx, "dcload:countsUpdated", map[string]string{"domain": domain, "op": "create_table"})

@@ -723,9 +723,23 @@ export const SqlScriptsView: React.FC<SqlScriptsViewProps> = ({
             </DialogTitle>
             <DialogDescription className="text-xs text-muted-foreground pt-2 space-y-2">
               <p>
-                Are you sure you want to drop the physical staging table{' '}
+                Are you sure you want to drop the physical staging table(s){' '}
                 <strong className="font-mono text-foreground font-semibold">
-                  {activeDomain === 'sales_orders' ? '[FIN].[KAS_SO_LOADS]' : '[FIN].[KAS_DC_LOADS]'}
+                  {(() => {
+                    const content = scripts?.create_table?.content || '';
+                    const cleaned = content
+                      .replace(/\/\*[\s\S]*?\*\//g, ' ')
+                      .replace(/--[^\r\n]*/g, ' ');
+                    const matches = Array.from(cleaned.matchAll(/\bCREATE\s+TABLE\s+([^\s(;]+)/gi))
+                      .map((m) => m[1].trim())
+                      .filter((t) => t && !t.startsWith('#') && !t.startsWith('@'));
+                    if (matches.length > 0) {
+                      return Array.from(new Set(matches)).join(', ');
+                    }
+                    return activeDomain === 'sales_orders'
+                      ? '[FIN].[KAS_SO_LOADS], [FIN].[KAS_SO_EXPORT_LOADS]'
+                      : '[FIN].[KAS_DC_LOADS]';
+                  })()}
                 </strong>{' '}
                 from SQL Server?
               </p>

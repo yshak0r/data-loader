@@ -18,13 +18,17 @@ func (m *Manager) QueryGrid(ctx context.Context, params models.GridQueryParams) 
 	isSO := params.Domain == "sales_orders"
 	tableName, _ := ResolveTableName(params.Domain, params.TargetTable)
 
-	// Ensure the standard staging table exists if not already present
-	if strings.TrimSpace(params.TargetTable) == "" {
-		checkQuery := fmt.Sprintf("IF OBJECT_ID('%s') IS NULL SELECT 0 ELSE SELECT 1", tableName)
-		var tblExists int
-		if err := db.QueryRowContext(ctx, checkQuery).Scan(&tblExists); err == nil && tblExists == 0 {
-			_, _ = m.EnsureTableExists(ctx, params.Domain)
-		}
+	// If the target table does not exist yet (e.g., before creation or after Drop Table),
+	// return an empty grid cleanly instead of silently recreating it.
+	checkQuery := fmt.Sprintf("IF OBJECT_ID('%s') IS NULL SELECT 0 ELSE SELECT 1", tableName)
+	var tblExists int
+	if err := db.QueryRowContext(ctx, checkQuery).Scan(&tblExists); err == nil && tblExists == 0 {
+		return &models.GridQueryResult{
+			Rows:      []any{},
+			Total:     0,
+			Counts:    models.GridCounts{},
+			Connected: true,
+		}, nil
 	}
 
 	// Dynamically inspect existing physical columns from SQL Server

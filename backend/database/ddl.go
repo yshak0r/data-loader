@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"log"
+	"regexp"
 	"strings"
 
 	"dc-loader-wails/backend/models"
@@ -283,22 +284,111 @@ func (m *Manager) EnsureTableExistsWithScript(ctx context.Context, domain string
 	return true, fmt.Sprintf("Staging table %s and dependencies verified and ready.", tableName)
 }
 
-// DropStagingTable drops the physical staging table and invalidates the cached schema.
+var (
+	sqlBlockCommentRe = regexp.MustCompile(`(?s)/\*.*?\*/`)
+	sqlLineCommentRe  = regexp.MustCompile(`(?m)--[^\r\n]*`)
+	createTableRe     = regexp.MustCompile(`(?i)\bCREATE\s+TABLE\s+([^\s(;]+)`)
+)
+
+// ExtractCreatedTables parses non-temporary CREATE TABLE targets from a SQL script,
+// returning normalized bracketed names (e.g. [FIN].[KAS_DC_LOADS]) in creation order.
+func ExtractCreatedTables(scriptContent string) []string {
+	if strings.TrimSpace(scriptContent) == "" {
+		return nil
+	}
+
+	cleaned := sqlBlockCommentRe.ReplaceAllString(scriptContent, " ")
+	cleaned = sqlLineCommentRe.ReplaceAllString(cleaned, " ")
+
+	matches := createTableRe.FindAllStringSubmatch(cleaned, -1)
+	seen := make(map[string]bool)
+	var tables []string
+
+	for _, match := range matches {
+		if len(match) < 2 {
+			continue
+		}
+		raw := strings.TrimSpace(match[1])
+		if raw == "" || strings.HasPrefix(raw, "#") || strings.HasPrefix(raw, "@") {
+			continue
+		}
+
+		var normalized string
+		if strings.Contains(raw, ".") {
+			parts := strings.SplitN(raw, ".", 2)
+			s := strings.Trim(parts[0], "[] ")
+			t := strings.Trim(parts[1], "[] ")
+			if t == "" || strings.HasPrefix(t, "#") {
+				continue
+			}
+			if s == "" {
+				s = "FIN"
+			}
+			normalized = fmt.Sprintf("[%s].[%s]", s, t)
+		} else {
+			t := strings.Trim(raw, "[] ")
+			if t == "" || strings.HasPrefix(t, "#") {
+				continue
+			}
+			normalized = fmt.Sprintf("[%s]", t)
+		}
+
+		key := strings.ToUpper(normalized)
+		if !seen[key] {
+			seen[key] = true
+			tables = append(tables, normalized)
+		}
+	}
+
+	return tables
+}
+
+// DropStagingTable drops the physical staging table(s) for a domain and invalidates the cached schema.
 func (m *Manager) DropStagingTable(ctx context.Context, domain string) (bool, string) {
+	return m.DropStagingTablesWithScript(ctx, domain, "")
+}
+
+// DropStagingTablesWithScript drops all tables created by the domain's create_table script
+// as well as the domain's standard staging table(s), then invalidates the cached schema.
+func (m *Manager) DropStagingTablesWithScript(ctx context.Context, domain string, scriptContent string) (bool, string) {
 	db, _, err := m.GetDB()
 	if err != nil {
 		return false, err.Error()
 	}
 
-	tableName, _ := ResolveTableName(domain, "")
-
-	dropSQL := fmt.Sprintf("IF OBJECT_ID('%s', 'U') IS NOT NULL DROP TABLE %s;", tableName, tableName)
-	if _, err := db.ExecContext(ctx, dropSQL); err != nil {
-		return false, fmt.Sprintf("Failed to drop table %s: %v", tableName, err)
+	// Collect standard domain table(s) plus any tables defined in the active create_table script.
+	var targets []string
+	seen := make(map[string]bool)
+	addTarget := func(tbl string) {
+		key := strings.ToUpper(tbl)
+		if tbl != "" && !seen[key] {
+			seen[key] = true
+			targets = append(targets, tbl)
+		}
 	}
 
-	InvalidateSchemaCache(domain)
-	return true, fmt.Sprintf("Staging table %s dropped successfully.", tableName)
+	defaultTable, _ := ResolveTableName(domain, "")
+	addTarget(defaultTable)
+	if strings.EqualFold(domain, "sales_orders") || strings.EqualFold(domain, "so") {
+		addTarget("[FIN].[KAS_SO_EXPORT_LOADS]")
+	}
+	for _, tbl := range ExtractCreatedTables(scriptContent) {
+		addTarget(tbl)
+	}
+
+	// Drop in reverse order so dependent tables are dropped before parent tables.
+	var dropped []string
+	for i := len(targets) - 1; i >= 0; i-- {
+		tbl := targets[i]
+		dropSQL := fmt.Sprintf("IF OBJECT_ID('%s', 'U') IS NOT NULL DROP TABLE %s;", tbl, tbl)
+		if _, err := db.ExecContext(ctx, dropSQL); err != nil {
+			return false, fmt.Sprintf("Failed to drop table %s: %v", tbl, err)
+		}
+		dropped = append(dropped, tbl)
+	}
+
+	InvalidateSchemaCache("")
+	return true, fmt.Sprintf("Staging table(s) %s dropped successfully.", strings.Join(dropped, ", "))
 }
 
 // ClearStagedData truncates the active staging table and reports count deleted.
