@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { TitleBar } from '@/components/layout/TitleBar';
 import { NavigationSidebar, NavTab } from '@/components/layout/NavigationSidebar';
 import { DashboardView } from '@/components/views/DashboardView';
@@ -13,7 +13,17 @@ import { ClearStagedDataDialog } from '@/components/modals/ClearStagedDataDialog
 import { CustomTableDialog } from '@/components/modals/CustomTableDialog';
 import { ActivationModal } from '@/components/modals/ActivationModal';
 import { OperatorLoginModal } from '@/components/modals/OperatorLoginModal';
-import { GridCounts, DatabaseConfig, LoaderDomain, ColumnDefinition, StagingTableInfo } from '@/types/dcloader';
+import {
+  GridCounts,
+  DatabaseConfig,
+  LoaderDomain,
+  ColumnDefinition,
+  StagingTableInfo,
+  DomainExecutionState,
+  ExecutionLogEntry,
+  SqlScriptSlot,
+  SqlScriptInfo,
+} from '@/types/dcloader';
 import { LicenseStatus } from '@/types/security';
 import { dbClient } from '@/lib/dbClient';
 import { EventsOn, EventsOff } from '@/../wailsjs/runtime/runtime';
@@ -45,6 +55,26 @@ export const App: React.FC = () => {
   const [isUploading, setIsUploading] = useState<boolean>(false);
   const [uploadProgress, setUploadProgress] = useState<number>(0);
   const [lastStagedInfo, setLastStagedInfo] = useState<string | null>(null);
+
+  const createDefaultExecutionState = (): DomainExecutionState => ({
+    isRunning: false,
+    progress: 0,
+    activeStep: 0,
+    executionMode: 'dryrun',
+    logs: [],
+    isCompleted: false,
+    ruleBreakdown: [],
+    lastLoaderResult: null,
+  });
+
+  const [executionStates, setExecutionStates] = useState<Record<LoaderDomain, DomainExecutionState>>({
+    inventory: createDefaultExecutionState(),
+    sales_orders: createDefaultExecutionState(),
+  });
+  const runningExecRef = useRef<Record<LoaderDomain, boolean>>({
+    inventory: false,
+    sales_orders: false,
+  });
 
   // Database Connection Profile State - Disconnected by default until confirmed
   const [isDbConfigOpen, setIsDbConfigOpen] = useState(false);
@@ -341,7 +371,10 @@ export const App: React.FC = () => {
       setIsDbConfigOpen(true);
       return;
     }
-
+    if (runningExecRef.current[domain]) {
+      return;
+    }
+    runningExecRef.current[domain] = true;
     setIsLoading(true);
     try {
       const res = await dbClient.executeDryRun(domain);
@@ -355,6 +388,7 @@ export const App: React.FC = () => {
       }
       await refreshGridData(currentPage, pageSize, statusFilter, searchQuery);
     } finally {
+      runningExecRef.current[domain] = false;
       setIsLoading(false);
     }
   };
@@ -365,7 +399,10 @@ export const App: React.FC = () => {
       setIsDbConfigOpen(true);
       return;
     }
-
+    if (runningExecRef.current[domain]) {
+      return;
+    }
+    runningExecRef.current[domain] = true;
     setIsLoading(true);
     try {
       const res = await dbClient.executeLoader(domain);
@@ -384,9 +421,290 @@ export const App: React.FC = () => {
       }
       await refreshGridData(currentPage, pageSize, statusFilter, searchQuery);
     } finally {
+      runningExecRef.current[domain] = false;
       setIsLoading(false);
     }
   };
+
+  const updateExecutionState = useCallback(
+    (targetDomain: LoaderDomain, updater: (prev: DomainExecutionState) => DomainExecutionState) => {
+      setExecutionStates((prev) => ({
+        ...prev,
+        [targetDomain]: updater(prev[targetDomain]),
+      }));
+    },
+    []
+  );
+
+  const addExecutionLog = useCallback(
+    (targetDomain: LoaderDomain, level: ExecutionLogEntry['level'], message: string) => {
+      const entry: ExecutionLogEntry = {
+        id: Math.random().toString(36).substring(2, 9),
+        timestamp: new Date().toLocaleTimeString(),
+        level,
+        message,
+      };
+      updateExecutionState(targetDomain, (prev) => ({
+        ...prev,
+        logs: [...prev.logs, entry],
+      }));
+    },
+    [updateExecutionState]
+  );
+
+  const handleSetExecutionMode = useCallback(
+    (targetDomain: LoaderDomain, mode: 'dryrun' | 'loader') => {
+      updateExecutionState(targetDomain, (prev) =>
+        prev.isRunning ? prev : { ...prev, executionMode: mode }
+      );
+    },
+    [updateExecutionState]
+  );
+
+  const handleClearExecutionLogs = useCallback(
+    (targetDomain: LoaderDomain) => {
+      updateExecutionState(targetDomain, (prev) => ({
+        ...prev,
+        logs: [],
+      }));
+    },
+    [updateExecutionState]
+  );
+
+  const handleRunExecution = useCallback(
+    async (
+      targetDomain: LoaderDomain,
+      mode: 'dryrun' | 'loader',
+      passedScripts?: Record<SqlScriptSlot, SqlScriptInfo> | null
+    ) => {
+      if (!dbConnected) {
+        addExecutionLog(targetDomain, 'error', 'SQL Server connection required. Please connect to SQL Server first.');
+        setIsDbConfigOpen(true);
+        return;
+      }
+
+      if (runningExecRef.current[targetDomain]) {
+        addExecutionLog(targetDomain, 'warn', 'An execution is already running in the background for this domain.');
+        return;
+      }
+
+      const targetTableName = targetDomain === 'sales_orders' ? '[FIN].[KAS_SO_LOADS]' : '[FIN].[KAS_DC_LOADS]';
+      if (counts.total === 0) {
+        addExecutionLog(
+          targetDomain,
+          'warn',
+          `No records found in ${targetTableName}. Please upload a CSV file to stage records first.`
+        );
+        return;
+      }
+
+      runningExecRef.current[targetDomain] = true;
+      updateExecutionState(targetDomain, (prev) => ({
+        ...prev,
+        executionMode: mode,
+        isRunning: true,
+        isCompleted: false,
+        progress: 10,
+        activeStep: 1,
+      }));
+
+      let scriptsMap = passedScripts;
+      if (!scriptsMap) {
+        try {
+          scriptsMap = await dbClient.getAllSqlScripts(targetDomain);
+        } catch (_) {
+          scriptsMap = null;
+        }
+      }
+
+      if (mode === 'dryrun') {
+        const currentScript = scriptsMap?.dry_run;
+        const isLoaded = Boolean(currentScript && currentScript.content && currentScript.content.trim().length > 0);
+        if (!isLoaded) {
+          addExecutionLog(
+            targetDomain,
+            'error',
+            'No Dry Run Validation script loaded. Please configure a script in SQL Scripts Config.'
+          );
+          updateExecutionState(targetDomain, (prev) => ({ ...prev, isRunning: false }));
+          runningExecRef.current[targetDomain] = false;
+          return;
+        }
+        const scriptLabel = `[${currentScript!.currentFileName || currentScript!.defaultFileName}] (${
+          currentScript!.isCustom ? 'Custom Uploaded' : 'Default Script'
+        })`;
+
+        addExecutionLog(targetDomain, 'info', '=== Launching SQL Dry Run Validation Batch ===');
+        addExecutionLog(
+          targetDomain,
+          'info',
+          `Server: ${dbConfig.host} | Database: ${dbConfig.database} | Staging Table: ${targetTableName}`
+        );
+        addExecutionLog(targetDomain, 'info', `Executing SQL Script: ${scriptLabel}`);
+
+        updateExecutionState(targetDomain, (prev) => ({ ...prev, progress: 35, activeStep: 2 }));
+
+        try {
+          const res = await dbClient.executeDryRun(targetDomain);
+          updateExecutionState(targetDomain, (prev) => ({ ...prev, progress: 70, activeStep: 3 }));
+
+          if (res.success) {
+            addExecutionLog(targetDomain, 'success', 'SQL script batch executed successfully.');
+            addExecutionLog(
+              targetDomain,
+              'info',
+              `Summary: Total ${res.counts.total} | Verified: ${res.counts.valid} | Errors: ${res.counts.errors}`
+            );
+
+            if (res.ruleBreakdown && res.ruleBreakdown.length > 0) {
+              updateExecutionState(targetDomain, (prev) => ({
+                ...prev,
+                ruleBreakdown: res.ruleBreakdown || [],
+              }));
+              addExecutionLog(targetDomain, 'info', '--- Validation Rules Breakdown ---');
+              res.ruleBreakdown.forEach((rb) => {
+                if (rb.errorCount > 0) {
+                  addExecutionLog(targetDomain, 'warn', `  • ${rb.ruleName}: ${rb.errorCount} row(s) failed`);
+                } else {
+                  addExecutionLog(targetDomain, 'info', `  • ${rb.ruleName}: Passed (0 errors)`);
+                }
+              });
+            }
+
+            updateExecutionState(targetDomain, (prev) => ({ ...prev, progress: 90, activeStep: 4 }));
+            await refreshGridData(currentPage, pageSize, statusFilter, searchQuery, targetDomain);
+
+            updateExecutionState(targetDomain, (prev) => ({
+              ...prev,
+              progress: 100,
+              activeStep: 5,
+              isCompleted: true,
+            }));
+            addExecutionLog(targetDomain, 'success', `Grid state refreshed directly from SQL Server ${targetTableName}.`);
+          } else {
+            addExecutionLog(targetDomain, 'error', `Execution failed: ${res.message}`);
+            updateExecutionState(targetDomain, (prev) => ({ ...prev, progress: 100 }));
+          }
+        } catch (err: any) {
+          addExecutionLog(targetDomain, 'error', `Database execution error: ${err.message}`);
+          updateExecutionState(targetDomain, (prev) => ({ ...prev, progress: 100 }));
+        } finally {
+          updateExecutionState(targetDomain, (prev) => ({ ...prev, isRunning: false }));
+          runningExecRef.current[targetDomain] = false;
+        }
+      } else {
+        const currentScript = scriptsMap?.loader;
+        const isLoaded = Boolean(currentScript && currentScript.content && currentScript.content.trim().length > 0);
+        if (!isLoaded) {
+          addExecutionLog(
+            targetDomain,
+            'error',
+            'No Loader script loaded. Please configure a script in SQL Scripts Config.'
+          );
+          updateExecutionState(targetDomain, (prev) => ({ ...prev, isRunning: false }));
+          runningExecRef.current[targetDomain] = false;
+          return;
+        }
+        const scriptLabel = `[${currentScript!.currentFileName || currentScript!.defaultFileName}] (${
+          currentScript!.isCustom ? 'Custom Uploaded' : 'Default Script'
+        })`;
+
+        addExecutionLog(targetDomain, 'info', '=== Launching Live Loader SQL Batch Execution ===');
+        addExecutionLog(targetDomain, 'info', `Target: ${dbConfig.host} / [${dbConfig.database}].${targetTableName}`);
+        addExecutionLog(
+          targetDomain,
+          'info',
+          `Executing SQL Script: ${scriptLabel} on records with STATUS_FLAG = 'V'...`
+        );
+
+        updateExecutionState(targetDomain, (prev) => ({ ...prev, progress: 35, activeStep: 2 }));
+
+        try {
+          const res = await dbClient.executeLoader(targetDomain);
+          updateExecutionState(targetDomain, (prev) => ({ ...prev, progress: 70, activeStep: 3 }));
+
+          if (res.success) {
+            if (res.loaded > 0) {
+              addExecutionLog(targetDomain, 'success', `Transaction committed! Batch ID: [${res.batchId}].`);
+              addExecutionLog(
+                targetDomain,
+                'success',
+                `${res.loaded} record${res.loaded === 1 ? '' : 's'} successfully loaded into Ross ERP.`
+              );
+            } else if (
+              res.message &&
+              (res.message.toLowerCase().includes('no verified') || res.message.toLowerCase().includes('no records'))
+            ) {
+              addExecutionLog(targetDomain, 'warn', `Loader skipped: ${res.message}`);
+              addExecutionLog(
+                targetDomain,
+                'warn',
+                `Ensure Dry Run validation has been run first and there are records with STATUS_FLAG = 'V'.`
+              );
+            } else {
+              addExecutionLog(targetDomain, 'warn', `Loader completed. Backend: ${res.message}`);
+              addExecutionLog(
+                targetDomain,
+                'info',
+                `Check the grid for STATUS_FLAG = 'P' or 'L' rows to confirm the ERP commit.`
+              );
+            }
+            if (res.failed > 0) {
+              addExecutionLog(
+                targetDomain,
+                'warn',
+                `${res.failed} record${res.failed === 1 ? '' : 's'} failed to load — stamped as STATUS_FLAG = 'F'. Check the grid for details.`
+              );
+            }
+
+            updateExecutionState(targetDomain, (prev) => ({
+              ...prev,
+              lastLoaderResult: { loaded: res.loaded, failed: res.failed ?? 0, batchId: res.batchId },
+              progress: 90,
+              activeStep: 4,
+            }));
+            await refreshGridData(currentPage, pageSize, statusFilter, searchQuery, targetDomain);
+
+            updateExecutionState(targetDomain, (prev) => ({
+              ...prev,
+              progress: 100,
+              activeStep: 5,
+              isCompleted: true,
+            }));
+            addExecutionLog(targetDomain, 'info', `Reloaded updated records from SQL Server ${targetTableName}.`);
+          } else {
+            addExecutionLog(targetDomain, 'error', `Loader script error: ${res.message}`);
+            updateExecutionState(targetDomain, (prev) => ({
+              ...prev,
+              lastLoaderResult: { loaded: 0, failed: res.failed ?? 0, batchId: res.batchId },
+            }));
+            await refreshGridData(currentPage, pageSize, statusFilter, searchQuery, targetDomain);
+            updateExecutionState(targetDomain, (prev) => ({ ...prev, progress: 100 }));
+          }
+        } catch (err: any) {
+          addExecutionLog(targetDomain, 'error', `Loader error: ${err.message}`);
+          await refreshGridData(currentPage, pageSize, statusFilter, searchQuery, targetDomain);
+          updateExecutionState(targetDomain, (prev) => ({ ...prev, progress: 100 }));
+        } finally {
+          updateExecutionState(targetDomain, (prev) => ({ ...prev, isRunning: false }));
+          runningExecRef.current[targetDomain] = false;
+        }
+      }
+    },
+    [
+      dbConnected,
+      counts.total,
+      dbConfig.host,
+      dbConfig.database,
+      currentPage,
+      pageSize,
+      statusFilter,
+      searchQuery,
+      refreshGridData,
+      updateExecutionState,
+      addExecutionLog,
+    ]
+  );
 
   // Load sample dataset into the active staging table
   const handleLoadSampleCsv = async (type: 'valid' | 'errors') => {
@@ -621,6 +939,11 @@ export const App: React.FC = () => {
               dbConnected={dbConnected}
               dbHost={dbConfig.host}
               dbDatabase={dbConfig.database}
+              executionState={executionStates[domain]}
+              onRunExecution={(mode, scriptsMap) => handleRunExecution(domain, mode, scriptsMap)}
+              onSetExecutionMode={(mode) => handleSetExecutionMode(domain, mode)}
+              onClearLogs={() => handleClearExecutionLogs(domain)}
+              onAddLog={(level, message) => addExecutionLog(domain, level, message)}
               onRefreshData={() => refreshGridData()}
               onNavigateToGrid={(filter) => {
                 if (filter) {

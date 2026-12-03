@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"dc-loader-wails/backend/csv"
 	"dc-loader-wails/backend/database"
@@ -17,9 +18,11 @@ import (
 
 // App struct manages application state and exposes methods to Wails frontend.
 type App struct {
-	ctx        context.Context
-	dbManager  *database.Manager
-	scriptsMgr *scripts.Manager
+	ctx         context.Context
+	dbManager   *database.Manager
+	scriptsMgr  *scripts.Manager
+	execMu      sync.Mutex
+	runningExec map[string]bool
 }
 
 // NewApp creates a new App application struct.
@@ -30,8 +33,9 @@ func NewApp() *App {
 	}()
 
 	return &App{
-		dbManager:  database.NewManager(),
-		scriptsMgr: scripts.NewManager(),
+		dbManager:   database.NewManager(),
+		scriptsMgr:  scripts.NewManager(),
+		runningExec: make(map[string]bool),
 	}
 }
 
@@ -242,7 +246,42 @@ func (a *App) UploadCsvToTable(filePath string, companyCode string, division str
 	}
 }
 
+func (a *App) acquireExecLock(domain string) bool {
+	key := strings.ToLower(strings.TrimSpace(domain))
+	if key == "" {
+		key = "inventory"
+	}
+	a.execMu.Lock()
+	defer a.execMu.Unlock()
+	if a.runningExec == nil {
+		a.runningExec = make(map[string]bool)
+	}
+	if a.runningExec[key] {
+		return false
+	}
+	a.runningExec[key] = true
+	return true
+}
+
+func (a *App) releaseExecLock(domain string) {
+	key := strings.ToLower(strings.TrimSpace(domain))
+	if key == "" {
+		key = "inventory"
+	}
+	a.execMu.Lock()
+	defer a.execMu.Unlock()
+	delete(a.runningExec, key)
+}
+
 func (a *App) ExecuteDryRun(domain string) (*models.DryRunResult, error) {
+	if !a.acquireExecLock(domain) {
+		return &models.DryRunResult{
+			Success: false,
+			Message: "An execution is already running for this domain. Please wait for it to complete.",
+		}, nil
+	}
+	defer a.releaseExecLock(domain)
+
 	script := a.scriptsMgr.GetScriptContent(domain, scripts.SlotDryRun)
 	res, err := a.dbManager.ExecuteDryRun(a.ctx, domain, script)
 	// Notify frontend so counts refresh immediately regardless of which view is active
@@ -251,6 +290,14 @@ func (a *App) ExecuteDryRun(domain string) (*models.DryRunResult, error) {
 }
 
 func (a *App) ExecuteLoader(domain string) (*models.LoaderResult, error) {
+	if !a.acquireExecLock(domain) {
+		return &models.LoaderResult{
+			Success: false,
+			Message: "An execution is already running for this domain. Please wait for it to complete.",
+		}, nil
+	}
+	defer a.releaseExecLock(domain)
+
 	script := a.scriptsMgr.GetScriptContent(domain, scripts.SlotLoader)
 	res, err := a.dbManager.ExecuteLoader(a.ctx, domain, script)
 	// Notify frontend so counts refresh immediately regardless of which view is active

@@ -316,3 +316,21 @@ export interface DistinctValuesResult {
   truncated: boolean;
   hasBlanks: boolean;
 }
+
+export interface ExecutionLogEntry {
+  id: string;
+  timestamp: string;
+  level: 'info' | 'success' | 'warn' | 'error';
+  message: string;
+}
+
+export interface DomainExecutionState {
+  isRunning: boolean;
+  progress: number;
+  activeStep: number;
+  executionMode: 'dryrun' | 'loader';
+  logs: ExecutionLogEntry[];
+  isCompleted: boolean;
+  ruleBreakdown: RuleBreakdownItem[];
+  lastLoaderResult: { loaded: number; failed: number; batchId: string } | null;
+}

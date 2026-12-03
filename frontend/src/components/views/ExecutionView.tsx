@@ -23,7 +23,15 @@ import { Card, CardHeader, CardTitle, CardContent } from '../ui/card';
 import { Button } from '../ui/button';
 import { Badge } from '../ui/badge';
 import { Progress } from '../ui/progress';
-import { GridCounts, RuleBreakdownItem, SqlScriptSlot, SqlScriptInfo, LoaderDomain } from '../../types/dcloader';
+import {
+  GridCounts,
+  RuleBreakdownItem,
+  SqlScriptSlot,
+  SqlScriptInfo,
+  LoaderDomain,
+  DomainExecutionState,
+  ExecutionLogEntry,
+} from '../../types/dcloader';
 import { dbClient } from '../../lib/dbClient';
 
 interface ExecutionViewProps {
@@ -34,18 +42,16 @@ interface ExecutionViewProps {
   dbConnected: boolean;
   dbHost: string;
   dbDatabase: string;
+  executionState: DomainExecutionState;
+  onRunExecution: (mode: 'dryrun' | 'loader', activeScripts?: Record<SqlScriptSlot, SqlScriptInfo> | null) => Promise<void>;
+  onSetExecutionMode: (mode: 'dryrun' | 'loader') => void;
+  onClearLogs: () => void;
+  onAddLog: (level: ExecutionLogEntry['level'], message: string) => void;
   onRefreshData: () => Promise<void>;
   onNavigateToGrid: (statusFilter?: string) => void;
   onOpenDbConfig: () => void;
   onOpenCleanDialog?: () => void;
   onOpenClearStagedDialog?: () => void;
-}
-
-interface LogEntry {
-  id: string;
-  timestamp: string;
-  level: 'info' | 'success' | 'warn' | 'error';
-  message: string;
 }
 
 export const ExecutionView: React.FC<ExecutionViewProps> = ({
@@ -56,6 +62,11 @@ export const ExecutionView: React.FC<ExecutionViewProps> = ({
   dbConnected,
   dbHost,
   dbDatabase,
+  executionState,
+  onRunExecution,
+  onSetExecutionMode,
+  onClearLogs,
+  onAddLog,
   onRefreshData,
   onNavigateToGrid,
   onOpenDbConfig,
@@ -63,25 +74,37 @@ export const ExecutionView: React.FC<ExecutionViewProps> = ({
   onOpenClearStagedDialog,
 }) => {
   const tableName = domain === 'sales_orders' ? '[FIN].[KAS_SO_LOADS]' : '[FIN].[KAS_DC_LOADS]';
-  const [isRunning, setIsRunning] = useState(false);
-  const [progress, setProgress] = useState(0);
-  const [activeStep, setActiveStep] = useState(0);
-  const [executionMode, setExecutionMode] = useState<'dryrun' | 'loader'>('dryrun');
-  const [logs, setLogs] = useState<LogEntry[]>([
-    {
-      id: 'init-1',
-      timestamp: new Date().toLocaleTimeString(),
-      level: dbConnected ? 'info' : 'warn',
-      message: dbConnected
-        ? `Execution console connected to SQL Server at ${dbHost} [${dbDatabase}]. Target table: ${tableName}.`
-        : `SQL Server database is disconnected. Please connect before executing SQL scripts.`,
-    },
-  ]);
-  const [isCompleted, setIsCompleted] = useState(false);
-  const [ruleBreakdown, setRuleBreakdown] = useState<RuleBreakdownItem[]>([]);
-  const [lastLoaderResult, setLastLoaderResult] = useState<{ loaded: number; failed: number; batchId: string } | null>(null);
+  const {
+    isRunning,
+    progress,
+    activeStep,
+    executionMode,
+    logs: stateLogs,
+    isCompleted,
+    ruleBreakdown,
+    lastLoaderResult,
+  } = executionState;
+
+  const logs: ExecutionLogEntry[] =
+    stateLogs.length > 0
+      ? stateLogs
+      : [
+          {
+            id: 'init-1',
+            timestamp: new Date().toLocaleTimeString(),
+            level: dbConnected ? 'info' : 'warn',
+            message: dbConnected
+              ? `Execution console connected to SQL Server at ${dbHost} [${dbDatabase}]. Target table: ${tableName}.`
+              : `SQL Server database is disconnected. Please connect before executing SQL scripts.`,
+          },
+        ];
+
   const [activeScripts, setActiveScripts] = useState<Record<SqlScriptSlot, SqlScriptInfo> | null>(null);
   const terminalRef = useRef<HTMLDivElement>(null);
+
+  const setExecutionMode = (mode: 'dryrun' | 'loader') => onSetExecutionMode(mode);
+  const addLog = (level: ExecutionLogEntry['level'], message: string) => onAddLog(level, message);
+  const setLogs = (_: ExecutionLogEntry[]) => onClearLogs();
 
   const loadScripts = async () => {
     try {
@@ -135,19 +158,6 @@ export const ExecutionView: React.FC<ExecutionViewProps> = ({
     'Commit Transaction & Refresh Grid View',
   ];
 
-  const addLog = (level: LogEntry['level'], message: string) => {
-    const timestamp = new Date().toLocaleTimeString();
-    setLogs((prev) => [
-      ...prev,
-      {
-        id: Math.random().toString(36).substring(2, 9),
-        timestamp,
-        level,
-        message,
-      },
-    ]);
-  };
-
   useEffect(() => {
     if (terminalRef.current) {
       terminalRef.current.scrollTop = terminalRef.current.scrollHeight;
@@ -155,142 +165,7 @@ export const ExecutionView: React.FC<ExecutionViewProps> = ({
   }, [logs]);
 
   const handleRunExecution = async () => {
-    if (!dbConnected) {
-      addLog('error', 'SQL Server connection required. Please connect to SQL Server first.');
-      onOpenDbConfig();
-      return;
-    }
-
-    if (counts.total === 0) {
-      addLog('warn', `No records found in ${tableName}. Please upload a CSV file to stage records first.`);
-      return;
-    }
-
-    setIsRunning(true);
-    setIsCompleted(false);
-    setProgress(10);
-    setActiveStep(1);
-
-    if (executionMode === 'dryrun') {
-      const currentScript = activeScripts?.dry_run;
-      const isLoaded = Boolean(currentScript && currentScript.content && currentScript.content.trim().length > 0);
-      if (!isLoaded) {
-        addLog('error', 'No Dry Run Validation script loaded. Please configure a script in SQL Scripts Config.');
-        setIsRunning(false);
-        return;
-      }
-      const scriptLabel = `[${currentScript!.currentFileName || currentScript!.defaultFileName}] (${currentScript!.isCustom ? 'Custom Uploaded' : 'Default Script'})`;
-
-      addLog('info', `=== Launching SQL Dry Run Validation Batch ===`);
-      addLog('info', `Server: ${dbHost} | Database: ${dbDatabase} | Staging Table: ${tableName}`);
-      addLog('info', `Executing SQL Script: ${scriptLabel}`);
-
-      setProgress(35);
-      setActiveStep(2);
-
-      try {
-        const res = await dbClient.executeDryRun(domain);
-        setProgress(70);
-        setActiveStep(3);
-
-        if (res.success) {
-          addLog('success', `SQL script batch executed successfully.`);
-          addLog('info', `Summary: Total ${res.counts.total} | Verified: ${res.counts.valid} | Errors: ${res.counts.errors}`);
-
-          if (res.ruleBreakdown && res.ruleBreakdown.length > 0) {
-            setRuleBreakdown(res.ruleBreakdown);
-            addLog('info', `--- Validation Rules Breakdown ---`);
-            res.ruleBreakdown.forEach((rb) => {
-              if (rb.errorCount > 0) {
-                addLog('warn', `  • ${rb.ruleName}: ${rb.errorCount} row(s) failed`);
-              } else {
-                addLog('info', `  • ${rb.ruleName}: Passed (0 errors)`);
-              }
-            });
-          }
-
-          setProgress(90);
-          setActiveStep(4);
-          await onRefreshData();
-
-          setProgress(100);
-          setActiveStep(5);
-          setIsCompleted(true);
-          addLog('success', `Grid state refreshed directly from SQL Server ${tableName}.`);
-        } else {
-          addLog('error', `Execution failed: ${res.message}`);
-          setProgress(100);
-        }
-      } catch (err: any) {
-        addLog('error', `Database execution error: ${err.message}`);
-        setProgress(100);
-      } finally {
-        setIsRunning(false);
-      }
-    } else {
-      // Live Loader Script
-      const currentScript = activeScripts?.loader;
-      const isLoaded = Boolean(currentScript && currentScript.content && currentScript.content.trim().length > 0);
-      if (!isLoaded) {
-        addLog('error', 'No Loader script loaded. Please configure a script in SQL Scripts Config.');
-        setIsRunning(false);
-        return;
-      }
-      const scriptLabel = `[${currentScript!.currentFileName || currentScript!.defaultFileName}] (${currentScript!.isCustom ? 'Custom Uploaded' : 'Default Script'})`;
-
-      addLog('info', `=== Launching Live Loader SQL Batch Execution ===`);
-      addLog('info', `Target: ${dbHost} / [${dbDatabase}].${tableName}`);
-      addLog('info', `Executing SQL Script: ${scriptLabel} on records with STATUS_FLAG = 'V'...`);
-
-      setProgress(35);
-      setActiveStep(2);
-
-      try {
-        const res = await dbClient.executeLoader(domain);
-        setProgress(70);
-        setActiveStep(3);
-
-        if (res.success) {
-          if (res.loaded > 0) {
-            addLog('success', `Transaction committed! Batch ID: [${res.batchId}].`);
-            addLog('success', `${res.loaded} record${res.loaded === 1 ? '' : 's'} successfully loaded into Ross ERP.`);
-          } else if (res.message && (res.message.toLowerCase().includes('no verified') || res.message.toLowerCase().includes('no records'))) {
-            // No 'V' rows were ready
-            addLog('warn', `Loader skipped: ${res.message}`);
-            addLog('warn', `Ensure Dry Run validation has been run first and there are records with STATUS_FLAG = 'V'.`);
-          } else {
-            // success=true but loaded=0 — count not captured (script-managed batch ID)
-            addLog('warn', `Loader completed. Backend: ${res.message}`);
-            addLog('info', `Check the grid for STATUS_FLAG = 'P' or 'L' rows to confirm the ERP commit.`);
-          }
-          if (res.failed > 0) {
-            addLog('warn', `${res.failed} record${res.failed === 1 ? '' : 's'} failed to load — stamped as STATUS_FLAG = 'F'. Check the grid for details.`);
-          }
-
-          setLastLoaderResult({ loaded: res.loaded, failed: res.failed ?? 0, batchId: res.batchId });
-
-          setProgress(90);
-          setActiveStep(4);
-          await onRefreshData();
-
-          setProgress(100);
-          setActiveStep(5);
-          setIsCompleted(true);
-          addLog('info', `Reloaded updated records from SQL Server ${tableName}.`);
-        } else {
-          addLog('error', `Loader script error: ${res.message}`);
-          setLastLoaderResult({ loaded: 0, failed: res.failed ?? 0, batchId: res.batchId });
-          await onRefreshData();
-          setProgress(100);
-        }
-      } catch (err: any) {
-        addLog('error', `Loader error: ${err.message}`);
-        await onRefreshData();
-        setProgress(100);
-      } finally {
-        setIsRunning(false);
-      }
-    }
+    await onRunExecution(executionMode, activeScripts);
   };
 
   return (
