@@ -420,3 +420,34 @@ func (m *Manager) GetColumnDistinctValues(ctx context.Context, params models.Dis
 	}, nil
 }
 
+// GetStagingCounts returns live status counts for a domain's staging table using NOLOCK
+// so progress can be polled without blocking on active SQL execution transactions.
+func (m *Manager) GetStagingCounts(ctx context.Context, domain string) (models.GridCounts, error) {
+	var counts models.GridCounts
+	db, _, err := m.GetDB()
+	if err != nil {
+		return counts, err
+	}
+
+	tableName, _ := ResolveTableName(domain, "")
+	checkQuery := fmt.Sprintf("IF OBJECT_ID('%s', 'U') IS NULL SELECT 0 ELSE SELECT 1", tableName)
+	var tblExists int
+	if err := db.QueryRowContext(ctx, checkQuery).Scan(&tblExists); err != nil || tblExists == 0 {
+		return counts, nil
+	}
+
+	countsQuery := fmt.Sprintf(`
+		SELECT 
+			COUNT(*) AS total,
+			ISNULL(SUM(CASE WHEN STATUS_FLAG = 'V' THEN 1 ELSE 0 END), 0) AS valid,
+			ISNULL(SUM(CASE WHEN STATUS_FLAG = 'E' THEN 1 ELSE 0 END), 0) AS error,
+			ISNULL(SUM(CASE WHEN STATUS_FLAG IN ('L', 'P') THEN 1 ELSE 0 END), 0) AS loaded,
+			ISNULL(SUM(CASE WHEN STATUS_FLAG = 'F' THEN 1 ELSE 0 END), 0) AS failed
+		FROM %s WITH (NOLOCK)
+	`, tableName)
+	if err := db.QueryRowContext(ctx, countsQuery).Scan(&counts.Total, &counts.Valid, &counts.Error, &counts.Loaded, &counts.Failed); err != nil {
+		return counts, err
+	}
+	return counts, nil
+}
+

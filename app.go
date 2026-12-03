@@ -309,6 +309,14 @@ func (a *App) QueryGrid(params models.GridQueryParams) (*models.GridQueryResult,
 	return a.dbManager.QueryGrid(a.ctx, params)
 }
 
+func (a *App) GetStagingCounts(domain string) models.GridCounts {
+	counts, err := a.dbManager.GetStagingCounts(a.ctx, domain)
+	if err != nil {
+		return models.GridCounts{}
+	}
+	return counts
+}
+
 func (a *App) GetColumnDistinctValues(params models.DistinctValuesParams) (*models.DistinctValuesResult, error) {
 	return a.dbManager.GetColumnDistinctValues(a.ctx, params)
 }

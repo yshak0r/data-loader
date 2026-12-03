@@ -19,7 +19,8 @@ import {
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../ui/card';
 import { Button } from '../ui/button';
 import { Badge } from '../ui/badge';
-import { GridCounts, LoaderDomain } from '../../types/dcloader';
+import { Progress } from '../ui/progress';
+import { GridCounts, LoaderDomain, DomainExecutionState } from '../../types/dcloader';
 
 interface DashboardViewProps {
   counts: GridCounts;
@@ -28,6 +29,7 @@ interface DashboardViewProps {
   dbHost: string;
   dbDatabase: string;
   domain?: LoaderDomain;
+  executionState?: DomainExecutionState;
   onNavigateTab: (tab: any, filter?: string) => void;
   onOpenFilePicker: () => void;
   onRunDryRun: () => void;
@@ -45,6 +47,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   dbHost,
   dbDatabase,
   domain = 'inventory',
+  executionState,
   onNavigateTab,
   onOpenFilePicker,
   onRunDryRun,
@@ -59,6 +62,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const errorCount = counts.error;
   const loadedCount = counts.loaded;
   const failedCount = counts.failed ?? 0;
+
+  const isExecRunning = Boolean(executionState?.isRunning);
+  const execMode = executionState?.executionMode ?? 'dryrun';
+  const execProgress = executionState?.progress ?? 0;
+  const latestExecLog =
+    executionState?.logs && executionState.logs.length > 0
+      ? executionState.logs[executionState.logs.length - 1].message
+      : null;
 
   const successPercent = total > 0 ? Math.round((validCount / total) * 100) : 100;
 
@@ -137,6 +148,42 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Live Operation Progress Banner */}
+      {isExecRunning && (
+        <Card className="border-amber-500/30 bg-amber-500/5 shadow-sm">
+          <CardContent className="p-4 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <RefreshCw className="w-4 h-4 text-amber-500 animate-spin" />
+                <span className="text-xs font-semibold text-foreground">
+                  {execMode === 'dryrun'
+                    ? 'Dry Run Validation Executing in SQL Server'
+                    : 'Live Loader Batch Executing in SQL Server'}
+                </span>
+                <Badge variant="outline" className="font-mono text-[10px] border-amber-500/40 text-amber-500">
+                  {execProgress}%
+                </Badge>
+              </div>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => onNavigateTab('execution')}
+                className="h-7 text-xs font-medium"
+              >
+                View Console
+                <ArrowRight className="w-3 h-3 ml-1" />
+              </Button>
+            </div>
+            <Progress value={execProgress} className="h-1.5" />
+            {latestExecLog && (
+              <p className="text-[11px] font-mono text-muted-foreground truncate">
+                {latestExecLog}
+              </p>
+            )}
+          </CardContent>
+        </Card>
+      )}
 
       {/* KPI Cards Row */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
@@ -269,11 +316,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 size="sm"
                 variant="outline"
                 onClick={dbConnected ? onRunDryRun : onOpenDbConfig}
-                disabled={!dbConnected || total === 0}
+                disabled={!dbConnected || total === 0 || isExecRunning}
                 className="text-xs shrink-0 ml-3"
               >
-                <Zap className="w-3.5 h-3.5 mr-1 text-amber-400" />
-                Run Dry Run
+                {isExecRunning && execMode === 'dryrun' ? (
+                  <>
+                    <RefreshCw className="w-3.5 h-3.5 mr-1 animate-spin text-amber-400" />
+                    Running...
+                  </>
+                ) : (
+                  <>
+                    <Zap className="w-3.5 h-3.5 mr-1 text-amber-400" />
+                    Run Dry Run
+                  </>
+                )}
               </Button>
             </div>
 
@@ -288,11 +344,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 size="sm"
                 variant="outline"
                 onClick={dbConnected ? onExecuteLoader : onOpenDbConfig}
-                disabled={!dbConnected || validCount === 0}
+                disabled={!dbConnected || validCount === 0 || isExecRunning}
                 className="text-xs shrink-0 ml-3"
               >
-                <CheckCheck className="w-3.5 h-3.5 mr-1 text-emerald-400" />
-                Execute Loader
+                {isExecRunning && execMode === 'loader' ? (
+                  <>
+                    <RefreshCw className="w-3.5 h-3.5 mr-1 animate-spin text-emerald-400" />
+                    Running...
+                  </>
+                ) : (
+                  <>
+                    <CheckCheck className="w-3.5 h-3.5 mr-1 text-emerald-400" />
+                    Execute Loader
+                  </>
+                )}
               </Button>
             </div>
 

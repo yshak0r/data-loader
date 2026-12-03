@@ -286,6 +286,30 @@ export const App: React.FC = () => {
     };
   }, []);
 
+  // Poll live staging counts while an execution is running so Dashboard, ExecutionView,
+  // and sidebar stats update in real time regardless of page navigation.
+  const isActiveDomainRunning = executionStates[domain]?.isRunning;
+  useEffect(() => {
+    if (!dbConnected || !isActiveDomainRunning || activeCustomTable) {
+      return;
+    }
+
+    let cancelled = false;
+    const pollCounts = async () => {
+      const liveCounts = await dbClient.getStagingCounts(domain);
+      if (!cancelled && liveCounts) {
+        setCounts(liveCounts);
+      }
+    };
+
+    pollCounts();
+    const timer = window.setInterval(pollCounts, 1500);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [dbConnected, isActiveDomainRunning, domain, activeCustomTable]);
+
   // Listen for counts-updated events emitted by Go after dry run / loader execution.
   // This ensures all count stats (sidebar, dashboard, ribbons) refresh immediately
   // regardless of which view is currently active, without requiring a user action.
@@ -367,63 +391,12 @@ export const App: React.FC = () => {
 
   // Run dry run validation SQL script against the active staging table
   const handleRunDryRun = async () => {
-    if (!dbConnected) {
-      setIsDbConfigOpen(true);
-      return;
-    }
-    if (runningExecRef.current[domain]) {
-      return;
-    }
-    runningExecRef.current[domain] = true;
-    setIsLoading(true);
-    try {
-      const res = await dbClient.executeDryRun(domain);
-      const tableName = domain === 'sales_orders' ? '[FIN].[KAS_SO_LOADS]' : '[FIN].[KAS_DC_LOADS]';
-      if (res.success) {
-        setLastStagedInfo(
-          `Dry Run Completed: ${res.counts.valid} valid, ${res.counts.errors} errors in ${tableName}`
-        );
-      } else {
-        alert(res.message);
-      }
-      await refreshGridData(currentPage, pageSize, statusFilter, searchQuery);
-    } finally {
-      runningExecRef.current[domain] = false;
-      setIsLoading(false);
-    }
+    await handleRunExecution(domain, 'dryrun');
   };
 
   // Run live loader SQL script against the active staging table
   const handleExecuteLoader = async () => {
-    if (!dbConnected) {
-      setIsDbConfigOpen(true);
-      return;
-    }
-    if (runningExecRef.current[domain]) {
-      return;
-    }
-    runningExecRef.current[domain] = true;
-    setIsLoading(true);
-    try {
-      const res = await dbClient.executeLoader(domain);
-      if (res.success) {
-        if (res.failed > 0) {
-          setLastStagedInfo(
-            `Batch Committed: ${res.loaded} records loaded into Ross ERP, ${res.failed} failed/uncommitted (Batch ${res.batchId})`
-          );
-        } else {
-          setLastStagedInfo(
-            `Batch Committed: ${res.loaded} records loaded into Ross ERP (Batch ${res.batchId})`
-          );
-        }
-      } else {
-        alert(res.message);
-      }
-      await refreshGridData(currentPage, pageSize, statusFilter, searchQuery);
-    } finally {
-      runningExecRef.current[domain] = false;
-      setIsLoading(false);
-    }
+    await handleRunExecution(domain, 'loader');
   };
 
   const updateExecutionState = useCallback(
@@ -580,6 +553,9 @@ export const App: React.FC = () => {
               activeStep: 5,
               isCompleted: true,
             }));
+            setLastStagedInfo(
+              `Dry Run Completed: ${res.counts.valid} valid, ${res.counts.errors} errors in ${targetTableName}`
+            );
             addExecutionLog(targetDomain, 'success', `Grid state refreshed directly from SQL Server ${targetTableName}.`);
           } else {
             addExecutionLog(targetDomain, 'error', `Execution failed: ${res.message}`);
@@ -671,6 +647,11 @@ export const App: React.FC = () => {
               activeStep: 5,
               isCompleted: true,
             }));
+            setLastStagedInfo(
+              res.failed > 0
+                ? `Batch Committed: ${res.loaded} records loaded into Ross ERP, ${res.failed} failed/uncommitted (Batch ${res.batchId})`
+                : `Batch Committed: ${res.loaded} records loaded into Ross ERP (Batch ${res.batchId})`
+            );
             addExecutionLog(targetDomain, 'info', `Reloaded updated records from SQL Server ${targetTableName}.`);
           } else {
             addExecutionLog(targetDomain, 'error', `Loader script error: ${res.message}`);
@@ -851,6 +832,7 @@ export const App: React.FC = () => {
               dbConnected={dbConnected}
               dbHost={dbConfig.host}
               dbDatabase={dbConfig.database}
+              executionState={executionStates[domain]}
               onNavigateTab={(tab, filter) => {
                 if (filter) {
                   setStatusFilter(filter);

@@ -330,6 +330,17 @@ class DbClient {
     }
   }
 
+  public async getStagingCounts(domain?: LoaderDomain): Promise<GridCounts | null> {
+    try {
+      const fn = (window as any)?.go?.main?.App?.GetStagingCounts;
+      if (typeof fn !== 'function') return null;
+      const res = await fn(domain || 'inventory');
+      return res ? (res as GridCounts) : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   public async getColumnDistinctValues(params: DistinctValuesParams): Promise<DistinctValuesResult> {
     try {
       const p = new models.DistinctValuesParams({
