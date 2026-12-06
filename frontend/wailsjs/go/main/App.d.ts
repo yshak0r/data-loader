@@ -49,6 +49,8 @@ export function GetLicenseStatus():Promise<models.LicenseStatus>;
 
 export function GetMachineFingerprint():Promise<string>;
 
+export function GetStagingCounts(arg1:string):Promise<models.GridCounts>;
+
 export function ListStagingTables():Promise<Array<models.StagingTableInfo>>;
 
 export function LockOperatorSession():Promise<models.LicenseStatus>;

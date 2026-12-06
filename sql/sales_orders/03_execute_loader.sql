@@ -17,7 +17,7 @@
 --                           (a sales order has no lot yet, so the product defaults are used;
 --                            formula via PART_UOM_CONVERSIONS / SYS_FORMULA_DEFINITIONS /
 --                            IC_PRODUCT_CHARACTERISTICS, as in Complete_Loader_Tracked.sql)
---         the staging unit (KAS_SO_LOADS.UNIT_SALES) must equal PRODUCT_MASTER.UNIT_SALES
+--         the staging unit (KAS_SO_LOADS.UNIT_SALES) must equal PRODUCT_MASTER.UNIT_SALES (also required for SP)
 --   Any other combination (e.g. potent / packaged) is not supported: the validator rejects it,
 --   and this loader never loads it.
 --   The two quantity rows are written to SALES_ORDER_LINE_QTYS and SALES_ORDER_LINE_DETAIL_QTYS.
@@ -173,7 +173,7 @@ SELECT
        ISNULL(K.QUANTITY, 0)    AS QUANTITY,
        ISNULL(K.SALES_PRICE, 0) AS SALES_PRICE,
        ISNULL(K.FREIGHT, 0)     AS FREIGHT,
-       K.UNIT_SALES             AS STG_UNIT_SALES,   -- unit sent on the staging row (checked for PN only)
+       K.UNIT_SALES             AS STG_UNIT_SALES,   -- unit sent on the staging row (checked for PN and SP)
        PM.UNIT_SALES,
        PM.IC_UNIT_CAPACITY      AS CAP_UOM,          -- inventory (capacity) unit (used by SP)
        PM.UNIT_PRICE,
@@ -536,7 +536,7 @@ WHERE L.CAT = 'PN'
        OR L.SEC_UOM = L.UNIT_SALES)
   AND NOT EXISTS (SELECT 1 FROM #FAILED F WHERE F.ID = L.ID);
 
--- ---- PN: the unit on the staging row (KAS_SO_LOADS.UNIT_SALES) must equal PRODUCT_MASTER.UNIT_SALES.
+-- ---- PN and SP: the unit on the staging row (KAS_SO_LOADS.UNIT_SALES) must equal PRODUCT_MASTER.UNIT_SALES.
 --      The order is always loaded in the product's own sales unit; the staging unit is only checked.
 INSERT INTO #FAILED (ID, GROUP_KEY, ROOT, REASON)
 SELECT L.ID, L.GROUP_KEY, 1,
@@ -546,7 +546,7 @@ SELECT L.ID, L.GROUP_KEY, 1,
                         L.UNIT_SALES, ' of part ', L.PART_CODE)
        END
 FROM #LINES L
-WHERE L.CAT = 'PN'
+WHERE L.CAT IN ('PN', 'SP')
   AND NOT EXISTS (SELECT 1 FROM #FAILED F WHERE F.ID = L.ID)
   AND ISNULL(LTRIM(RTRIM(L.STG_UNIT_SALES)), '') <> ISNULL(LTRIM(RTRIM(L.UNIT_SALES)), '');
 

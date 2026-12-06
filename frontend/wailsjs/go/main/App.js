@@ -94,6 +94,10 @@ export function GetMachineFingerprint() {
   return window['go']['main']['App']['GetMachineFingerprint']();
 }
 
+export function GetStagingCounts(arg1) {
+  return window['go']['main']['App']['GetStagingCounts'](arg1);
+}
+
 export function ListStagingTables() {
   return window['go']['main']['App']['ListStagingTables']();
 }

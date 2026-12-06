@@ -12,6 +12,8 @@
 --   * potent non-packaged items (P/N): the potency quantity (LBS -> SLBS) must be derivable,
 --     using the same rule as LOAD_SO_POTENT_NON_PACKAGED.sql (Rule 14); the unit on the
 --     staging row (KAS_SO_LOADS.UNIT_SALES) must equal PRODUCT_MASTER.UNIT_SALES
+--   * single/packaged items (S/Y): staging UNIT_SALES required, must equal PRODUCT_MASTER.UNIT_SALES and be a
+--     packaging unit (type P); IC_UNIT_CAPACITY (inventory unit) must be filled and differ from it (Rule 14i-14l)
 --   * sales/price UOM checks
 --   * QUANTITY  / price / freight / date sanity
 --   * shipping fields (Rule 15): SYS_SHIPPING_DATE not after the delivery date (nor before the order
@@ -148,6 +150,7 @@ SELECT
         X.R11_msg,
         X.R12_msg,
         X.R14a_msg, X.R14b_msg, X.R14c_msg, X.R14d_msg, X.R14e_msg, X.R14f_msg, X.R14g_msg, X.R14h_msg, X.R14i_msg, X.R14j_msg,
+        X.R14k_msg, X.R14l_msg,
         X.R15a_msg, X.R15b_msg, X.R15c_msg, X.R15d_msg, X.R15e_msg
     ), 1, 2, ''), '') AS MSG,
     -- one flag per rule, so the summary does not depend on message text
@@ -165,7 +168,7 @@ SELECT
     CASE WHEN X.R10_msg <> '' THEN 1 ELSE 0 END AS F10,
     CASE WHEN X.R11_msg <> '' THEN 1 ELSE 0 END AS F11,
     CASE WHEN X.R12_msg <> '' THEN 1 ELSE 0 END AS F12,
-    CASE WHEN CONCAT(X.R14a_msg, X.R14b_msg, X.R14c_msg, X.R14d_msg, X.R14e_msg, X.R14f_msg, X.R14g_msg, X.R14h_msg, X.R14i_msg, X.R14j_msg) <> '' THEN 1 ELSE 0 END AS F14,
+    CASE WHEN CONCAT(X.R14a_msg, X.R14b_msg, X.R14c_msg, X.R14d_msg, X.R14e_msg, X.R14f_msg, X.R14g_msg, X.R14h_msg, X.R14i_msg, X.R14j_msg, X.R14k_msg, X.R14l_msg) <> '' THEN 1 ELSE 0 END AS F14,
     CASE WHEN CONCAT(X.R15a_msg, X.R15b_msg, X.R15c_msg, X.R15d_msg, X.R15e_msg) <> '' THEN 1 ELSE 0 END AS F15,
     CAST(0 AS INT) AS F13
 INTO #R
@@ -538,20 +541,43 @@ CROSS APPLY (SELECT
          THEN CONCAT('; Potency unit ', PT.ACT_UOM, ' (from the UOM conversion formula) is not defined for part ',
                      K.PART_CODE, ' in IC_PRODUCT_MASTER_UNITS')
          ELSE '' END AS R14h_msg,
-    -- 14i: staging unit required for potent items
-    CASE WHEN K.SCENARIO = 'POTENT_NON_PACKAGED'
+    -- 14i: staging unit required for potent and single/packaged items (the quantity is converted from it)
+    CASE WHEN K.SCENARIO IN ('POTENT_NON_PACKAGED', 'SINGLE_PACKAGED')
           AND NULLIF(LTRIM(RTRIM(K.UNIT_SALES)), '') IS NULL
-         THEN CONCAT('; UNIT_SALES is required for potent part ', K.PART_CODE,
+         THEN CONCAT('; UNIT_SALES is required for part ', K.PART_CODE,
                      ' (must equal PRODUCT_MASTER.UNIT_SALES ', ISNULL(K.PM_UNIT_SALES, ''), ')')
          ELSE '' END AS R14i_msg,
-    -- 14j: staging unit must equal the product's sales unit
-    CASE WHEN K.SCENARIO = 'POTENT_NON_PACKAGED'
+    -- 14j: staging unit must equal the product's sales unit (potent and single/packaged)
+    CASE WHEN K.SCENARIO IN ('POTENT_NON_PACKAGED', 'SINGLE_PACKAGED')
           AND NULLIF(LTRIM(RTRIM(K.UNIT_SALES)), '') IS NOT NULL
           AND NULLIF(LTRIM(RTRIM(K.PM_UNIT_SALES)), '') IS NOT NULL
           AND LTRIM(RTRIM(K.UNIT_SALES)) <> LTRIM(RTRIM(K.PM_UNIT_SALES))
          THEN CONCAT('; Staging UNIT_SALES ', K.UNIT_SALES, ' does not match PRODUCT_MASTER.UNIT_SALES ',
                      K.PM_UNIT_SALES, ' of part ', K.PART_CODE)
          ELSE '' END AS R14j_msg,
+    -- 14k: single/packaged - the sales unit is converted INTO the inventory unit (IC_UNIT_CAPACITY), so that unit
+    --      must be filled, different from the sales unit, and defined for the part (same rules as the loader)
+    CASE WHEN K.SCENARIO = 'SINGLE_PACKAGED'
+          AND ( NULLIF(LTRIM(RTRIM(K.IC_UNIT_CAPACITY)), '') IS NULL
+                OR LTRIM(RTRIM(K.IC_UNIT_CAPACITY)) = LTRIM(RTRIM(ISNULL(K.PM_UNIT_SALES, '')))
+                OR NOT EXISTS (SELECT 1 FROM FIN.IC_PRODUCT_MASTER_UNITS U
+                               WHERE U.COMPANY_CODE = K.COMPANY_CODE AND U.PART_CODE = K.PART_CODE
+                                 AND LTRIM(RTRIM(U.UNIT_OF_MEASURE)) = LTRIM(RTRIM(K.IC_UNIT_CAPACITY))) )
+         THEN CONCAT('; Packaged part ', K.PART_CODE, ': IC_UNIT_CAPACITY (inventory unit) ',
+                     ISNULL(NULLIF(LTRIM(RTRIM(K.IC_UNIT_CAPACITY)), ''), '(blank)'),
+                     ' must be filled, differ from the sales unit ', ISNULL(K.PM_UNIT_SALES, ''),
+                     ' and be defined in IC_PRODUCT_MASTER_UNITS')
+         ELSE '' END AS R14k_msg,
+    -- 14l: single/packaged - the staging unit must be a PACKAGING unit (type P), never the inventory unit
+    CASE WHEN K.SCENARIO = 'SINGLE_PACKAGED'
+          AND NULLIF(LTRIM(RTRIM(K.UNIT_SALES)), '') IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM FIN.IC_PRODUCT_MASTER_UNITS U
+                          WHERE U.COMPANY_CODE = K.COMPANY_CODE AND U.PART_CODE = K.PART_CODE
+                            AND U.IC_PRODUCT_UOM_TYPE = @IC_PACKAGED_UOM
+                            AND LTRIM(RTRIM(U.UNIT_OF_MEASURE)) = LTRIM(RTRIM(K.UNIT_SALES)))
+         THEN CONCAT('; Staging UNIT_SALES ', K.UNIT_SALES, ' is not a packaging unit (IC_PRODUCT_UOM_TYPE = ',
+                     @IC_PACKAGED_UOM, ') of packaged part ', K.PART_CODE, ' in IC_PRODUCT_MASTER_UNITS')
+         ELSE '' END AS R14l_msg,
 
     -- ---- RULE 15: shipping fields (SYS_SHIPPING_DATE, SOP_SHIPPING_TERMS_CODE, TP_PRICING_CODE)
     -- 15a: shipping date cannot be after the delivery date (compared as dates, time of day ignored)
@@ -876,7 +902,7 @@ CROSS APPLY (VALUES
     (11, 'Rule 11 - Duplicate staging line',                         C.r11),
     (12, 'Rule 12 - Order group already processed',                  C.r12),
     (13, 'Rule 13 - Clean line in an order group with a failed line', C.r13),
-    (14, 'Rule 14 - Potent items: potency (SLBS) quantity derivable', C.r14),
+    (14, 'Rule 14 - Potent / packaged: unit + conversion derivable',  C.r14),
     (15, 'Rule 15 - Shipping date / terms code / pricing code',      C.r15),
     (16, 'Total rows with errors',                                   C.total_err),
     (17, 'Total rows validated (passed)',   (SELECT COUNT(*) FROM FIN.KAS_SO_LOADS WHERE STATUS_FLAG = 'V')),
