@@ -73,6 +73,7 @@ export namespace models {
 	    promotionFrom: string;
 	    promotionTo: string;
 	    simulate: boolean;
+	    action: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new ApplyPromotionsRequest(source);
@@ -86,6 +87,7 @@ export namespace models {
 	        this.promotionFrom = source["promotionFrom"];
 	        this.promotionTo = source["promotionTo"];
 	        this.simulate = source["simulate"];
+	        this.action = source["action"];
 	    }
 	}
 	export class PromotionSummary {

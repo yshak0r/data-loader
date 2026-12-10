@@ -233,3 +233,32 @@ func TestLineDetails(t *testing.T) {
 		t.Errorf("blank discount should be 0, got %v", out.Lines[1].NewDiscount)
 	}
 }
+
+func TestDeactivateRequestAndSummary(t *testing.T) {
+	cfg := testConfig("http://x")
+	apply := BuildApplyPromotionsMethod(cfg, models.ApplyPromotionsRequest{CompanyCode: "2", PromotionFrom: "TEST2", PromotionTo: "TEST2"})
+	if strings.Contains(apply, "TP_ACTION") {
+		t.Errorf("apply request must not send TP_ACTION: %s", apply)
+	}
+	deact := BuildApplyPromotionsMethod(cfg, models.ApplyPromotionsRequest{CompanyCode: "2", PromotionFrom: "TEST2", PromotionTo: "TEST2", Action: "deactivate"})
+	if !strings.Contains(deact, "<TP_ACTION>DEACTIVATE</TP_ACTION>") {
+		t.Errorf("deactivate request missing TP_ACTION: %s", deact)
+	}
+
+	method := `<method name="RS_APPLY_PROMOTIONS"><parameters><parameter><name>ERROR_OCCURRED</name><value>1</value></parameter></parameters><tables>` +
+		`<table name="TP_APPLY_PROMOTIONS_VT"><data>` +
+		`<row number="1"><TP_PROMOTION_CODE>TEST2</TP_PROMOTION_CODE><TP_APPLY_STATUS>DISABLED</TP_APPLY_STATUS></row>` +
+		`<row number="2"><TP_PROMOTION_CODE>TEST3</TP_PROMOTION_CODE><TP_APPLY_STATUS>IN_USE</TP_APPLY_STATUS></row>` +
+		`</data></table></tables></method>`
+	doc, _ := ExtractResult(wrapResult(method))
+	m, _ := ParseMethod(doc)
+	out := &models.ApplyPromotionsResult{Request: models.ApplyPromotionsRequest{Action: ActionDeactivate}}
+	MapApplyPromotions(m, out)
+	if out.Outcome != "warn" {
+		t.Errorf("outcome %q", out.Outcome)
+	}
+	if !strings.HasPrefix(out.Message, "Deactivation completed with warnings") ||
+		!strings.Contains(out.Message, "1 deactivated") || !strings.Contains(out.Message, "1 in use (not deactivated)") {
+		t.Errorf("message %q", out.Message)
+	}
+}

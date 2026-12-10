@@ -26,6 +26,9 @@ type ApplyPromotionsRequest struct {
 	PromotionFrom string `json:"promotionFrom"`
 	PromotionTo   string `json:"promotionTo"`
 	Simulate      bool   `json:"simulate"`
+	// Action is "" / "APPLY" (activate and apply) or "DEACTIVATE" (the
+	// Deactivate menu option of the Ross promotions screen).
+	Action string `json:"action"`
 }
 
 // PromotionResultRow is one TP_APPLY_PROMOTIONS_VT row returned by the service.

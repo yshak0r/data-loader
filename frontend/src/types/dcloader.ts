@@ -359,6 +359,8 @@ export interface ApplyPromotionsRequest {
   promotionFrom: string;
   promotionTo: string;
   simulate: boolean;
+  /** '' / 'APPLY' = activate and apply; 'DEACTIVATE' = Ross Deactivate option. */
+  action?: 'APPLY' | 'DEACTIVATE' | '';
 }
 
 export type PromotionApplyStatus =

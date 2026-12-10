@@ -1056,6 +1056,20 @@ export const App: React.FC = () => {
         onOpenSettings={() => setIsRossConnectSettingsOpen(true)}
         onStart={handlePromotionsStart}
         onComplete={handlePromotionsComplete}
+        onDeactivated={(res) => {
+          res.promotions.forEach((p) =>
+            addExecutionLog(
+              'sales_orders',
+              p.applyStatus === 'DISABLED' || p.applyStatus === 'SIMULATED' ? 'info' : 'warn',
+              `[Promotions] Deactivate ${p.promotionCode}: ${p.applyStatus}${p.applyStatusDesc ? ` - ${p.applyStatusDesc}` : ''}`
+            )
+          );
+          addExecutionLog(
+            'sales_orders',
+            res.outcome === 'info' ? 'success' : res.outcome === 'warn' ? 'warn' : 'error',
+            `[Promotions] ${res.message}`
+          );
+        }}
       />
       <RossConnectSettingsDialog
         open={isRossConnectSettingsOpen}

@@ -31,6 +31,9 @@ const (
 	TableApplyLines        = "TP_APPLY_PROMO_LINES_VT"
 	TableMessages          = "RS_SYS_MESSAGES"
 
+	ActionApply      = "APPLY"
+	ActionDeactivate = "DEACTIVATE"
+
 	maskedPassword = "********"
 )
 
@@ -139,6 +142,19 @@ func BuildApplyPromotionsMethod(cfg models.RossConnectConfig, req models.ApplyPr
 	if db == "" {
 		db = DefaultDatabase
 	}
+	row := []Field{
+		{"COMPANY_CODE", strings.TrimSpace(req.CompanyCode)},
+		{"TP_PROGRAM_FROM", strings.TrimSpace(req.ProgramFrom)},
+		{"TP_PROGRAM_TO", strings.TrimSpace(req.ProgramTo)},
+		{"TP_PROMOTION_FROM", strings.TrimSpace(req.PromotionFrom)},
+		{"TP_PROMOTION_TO", strings.TrimSpace(req.PromotionTo)},
+		{"TP_SIMULATE", simulate},
+	}
+	// TP_ACTION is only sent for a deactivation, so apply calls keep
+	// working against a service without the field.
+	if action := strings.ToUpper(strings.TrimSpace(req.Action)); action != "" && action != ActionApply {
+		row = append(row, Field{"TP_ACTION", action})
+	}
 	return BuildMethodXML(ns, db, ServiceApplyPromotions,
 		[]Param{
 			{"ERROR_OCCURRED", "0"},
@@ -147,14 +163,7 @@ func BuildApplyPromotionsMethod(cfg models.RossConnectConfig, req models.ApplyPr
 		},
 		[]Table{{
 			Name: TableApplyRequest,
-			Rows: [][]Field{{
-				{"COMPANY_CODE", strings.TrimSpace(req.CompanyCode)},
-				{"TP_PROGRAM_FROM", strings.TrimSpace(req.ProgramFrom)},
-				{"TP_PROGRAM_TO", strings.TrimSpace(req.ProgramTo)},
-				{"TP_PROMOTION_FROM", strings.TrimSpace(req.PromotionFrom)},
-				{"TP_PROMOTION_TO", strings.TrimSpace(req.PromotionTo)},
-				{"TP_SIMULATE", simulate},
-			}},
+			Rows: [][]Field{row},
 		}})
 }
 
@@ -435,9 +444,16 @@ func MapApplyPromotions(m *MethodResult, out *models.ApplyPromotionsResult) {
 }
 
 func summaryMessage(out *models.ApplyPromotionsResult) string {
+	deactivate := strings.EqualFold(strings.TrimSpace(out.Request.Action), ActionDeactivate)
 	mode := "Live run"
 	if out.Simulate {
 		mode = "Simulation"
+	}
+	if deactivate {
+		mode = "Deactivation"
+		if out.Simulate {
+			mode = "Deactivation check"
+		}
 	}
 	switch out.Outcome {
 	case "fatal":
@@ -453,13 +469,31 @@ func summaryMessage(out *models.ApplyPromotionsResult) string {
 		return mode + " completed: no promotions matched the selection."
 	}
 	parts := []string{}
-	for _, st := range []string{"APPLIED", "PARTIAL", "FAILED", "NOT_ACTIVE", "SKIPPED", "NO_RECORD", "SIMULATED"} {
+	statuses := []string{"APPLIED", "PARTIAL", "FAILED", "NOT_ACTIVE", "SKIPPED", "NO_RECORD", "SIMULATED"}
+	labels := map[string]string{}
+	if deactivate {
+		statuses = []string{"DISABLED", "SIMULATED", "IN_USE", "INACTIVE", "SKIPPED", "FAILED"}
+		labels = map[string]string{
+			"DISABLED":  "deactivated",
+			"SIMULATED": "can be deactivated",
+			"IN_USE":    "in use (not deactivated)",
+			"INACTIVE":  "already inactive",
+			"SKIPPED":   "not found",
+		}
+	}
+	for _, st := range statuses {
 		if n := out.Summary.ByStatus[st]; n > 0 {
-			parts = append(parts, fmt.Sprintf("%d %s", n, strings.ToLower(strings.ReplaceAll(st, "_", " "))))
+			label := labels[st]
+			if label == "" {
+				label = strings.ToLower(strings.ReplaceAll(st, "_", " "))
+			}
+			parts = append(parts, fmt.Sprintf("%d %s", n, label))
 		}
 	}
 	lines := ""
-	if out.Simulate {
+	if deactivate {
+		// no order lines for a deactivation
+	} else if out.Simulate {
 		lines = fmt.Sprintf(" — %d order line(s) qualify", out.Summary.LinesQualified)
 	} else {
 		lines = fmt.Sprintf(" — %d line(s) applied, %d failed", out.Summary.LinesApplied, out.Summary.LinesFailed)

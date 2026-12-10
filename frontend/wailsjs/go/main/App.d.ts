@@ -21,6 +21,8 @@ export function CloseWindow():Promise<void>;
 
 export function ConnectDatabase(arg1:models.DatabaseConfig):Promise<models.ConnectionResult>;
 
+export function DeactivatePromotions(arg1:models.RossConnectConfig,arg2:models.ApplyPromotionsRequest):Promise<models.ApplyPromotionsResult>;
+
 export function DisconnectDatabase():Promise<boolean>;
 
 export function DropCustomTable(arg1:string):Promise<models.TableResult>;

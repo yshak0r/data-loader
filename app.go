@@ -329,6 +329,16 @@ func (a *App) ApplyPromotions(cfg models.RossConnectConfig, req models.ApplyProm
 	return rossconnect.ApplyPromotions(a.ctx, cfg, req)
 }
 
+// DeactivatePromotions runs the Deactivate option of the Ross promotions
+// screen through RS_APPLY_PROMOTIONS (TP_ACTION = DEACTIVATE): same checks
+// (already inactive, in use on open orders/invoices/credits) and the same
+// update (promotion and its customer/product associations). Simulate runs
+// the checks only.
+func (a *App) DeactivatePromotions(cfg models.RossConnectConfig, req models.ApplyPromotionsRequest) *models.ApplyPromotionsResult {
+	req.Action = rossconnect.ActionDeactivate
+	return a.ApplyPromotions(cfg, req)
+}
+
 // TestRossConnect checks endpoint, credentials and service access with a
 // simulate call on a promotion range that matches nothing. A reachable,
 // authorised service answers with INFO and no promotions.

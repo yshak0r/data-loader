@@ -106,6 +106,46 @@ export const rossConnectClient = {
     }
   },
 
+  /**
+   * Ross Deactivate option through RS_APPLY_PROMOTIONS (TP_ACTION=DEACTIVATE).
+   * codes = 'ALL' deactivates every promotion of the company (blank ranges);
+   * otherwise one call per code, results merged. simulate = checks only.
+   */
+  async deactivatePromotions(
+    cfg: RossConnectConfig,
+    companyCode: string,
+    codes: string[] | 'ALL',
+    simulate: boolean
+  ): Promise<ApplyPromotionsResult> {
+    const call = async (code: string): Promise<ApplyPromotionsResult> => {
+      const req: ApplyPromotionsRequest = {
+        companyCode,
+        programFrom: '',
+        programTo: '',
+        promotionFrom: code,
+        promotionTo: code,
+        simulate,
+        action: 'DEACTIVATE',
+      };
+      try {
+        const res = await App.DeactivatePromotions(
+          models.RossConnectConfig.createFrom(cfg),
+          models.ApplyPromotionsRequest.createFrom(req)
+        );
+        return normalise(res);
+      } catch (err: any) {
+        return errorResult(req, err?.message || String(err));
+      }
+    };
+
+    if (codes === 'ALL') return call('');
+
+    const results: ApplyPromotionsResult[] = [];
+    for (const code of codes) results.push(await call(code));
+    if (results.length === 1) return results[0];
+    return mergeDeactivationResults(results);
+  },
+
   async listPromotions(companyCode: string, search: string): Promise<PromotionListItem[]> {
     const res = await App.ListPromotions(companyCode, search);
     return (res ?? []) as PromotionListItem[];
@@ -168,4 +208,50 @@ export function promotionLinesToCsv(result: ApplyPromotionsResult): string {
       .join(',')
   );
   return [header.join(','), ...lines].join('\n');
+}
+
+/** Display labels for the deactivation statuses (TP_APPLY_STATUS, max 10 chars). */
+export const DEACTIVATION_STATUS_LABELS: Record<string, string> = {
+  DISABLED: 'Deactivated',
+  SIMULATED: 'Can be deactivated',
+  IN_USE: 'In use - not deactivated',
+  INACTIVE: 'Already inactive',
+  SKIPPED: 'Not found',
+  FAILED: 'Failed',
+};
+
+const OUTCOME_RANK: Record<string, number> = { info: 0, warn: 1, fatal: 2, error: 3 };
+
+/** Merge the per-code deactivation calls into one result. */
+function mergeDeactivationResults(results: ApplyPromotionsResult[]): ApplyPromotionsResult {
+  const first = results[0];
+  const merged: ApplyPromotionsResult = {
+    ...first,
+    promotions: results.flatMap((r) => r.promotions),
+    lines: [],
+    messages: results.flatMap((r) => r.messages),
+    durationMs: results.reduce((a, r) => a + (r.durationMs || 0), 0),
+    rawRequest: results.map((r) => r.rawRequest).join('\n\n'),
+    rawResponse: results.map((r) => r.rawResponse).join('\n\n'),
+    outcome: results.reduce(
+      (worst, r) => ((OUTCOME_RANK[r.outcome] ?? 3) > (OUTCOME_RANK[worst] ?? 3) ? r.outcome : worst),
+      'info' as ApplyPromotionsResult['outcome']
+    ),
+    summary: { total: 0, byStatus: {}, linesQualified: 0, linesApplied: 0, linesFailed: 0 },
+  };
+  for (const p of merged.promotions) {
+    merged.summary.total++;
+    merged.summary.byStatus[p.applyStatus] = (merged.summary.byStatus[p.applyStatus] ?? 0) + 1;
+  }
+  // a call that failed outright has no promotion row: keep its message
+  const failures = results.filter((r) => r.outcome === 'error' || r.outcome === 'fatal').map((r) => r.message);
+  const parts = Object.entries(merged.summary.byStatus).map(
+    ([st, n]) => `${n} ${(DEACTIVATION_STATUS_LABELS[st] ?? st).toLowerCase()}`
+  );
+  const mode = first.simulate ? 'Deactivation check' : 'Deactivation';
+  merged.message =
+    `${mode} ${merged.outcome === 'info' ? 'completed' : 'completed with warnings'}: ` +
+    `${merged.summary.total} promotion(s)${parts.length ? ': ' + parts.join(', ') : ''}.` +
+    (failures.length ? ' ' + failures.join(' ') : '');
+  return merged;
 }

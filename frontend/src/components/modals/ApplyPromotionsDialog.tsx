@@ -13,6 +13,7 @@ import {
   ChevronDown,
   ChevronRight,
   Settings,
+  PowerOff,
 } from 'lucide-react';
 import {
   Dialog,
@@ -32,6 +33,7 @@ import {
   RossConnectConfig,
 } from '../../types/dcloader';
 import {
+  DEACTIVATION_STATUS_LABELS,
   isRossConnectConfigured,
   promotionLinesToCsv,
   promotionResultsToCsv,
@@ -47,6 +49,7 @@ interface ApplyPromotionsDialogProps {
   onOpenSettings: () => void;
   onStart: (req: ApplyPromotionsRequest) => void;
   onComplete: (result: ApplyPromotionsResult) => void;
+  onDeactivated?: (result: ApplyPromotionsResult) => void;
 }
 
 const STATUS_STYLES: Record<string, string> = {
@@ -90,6 +93,7 @@ export const ApplyPromotionsDialog: React.FC<ApplyPromotionsDialogProps> = ({
   onOpenSettings,
   onStart,
   onComplete,
+  onDeactivated,
 }) => {
   const [req, setReq] = useState<ApplyPromotionsRequest>({
     companyCode,
@@ -113,6 +117,15 @@ export const ApplyPromotionsDialog: React.FC<ApplyPromotionsDialogProps> = ({
   const [pickerRows, setPickerRows] = useState<PromotionListItem[]>([]);
   const [pickerLoading, setPickerLoading] = useState(false);
   const [pickerError, setPickerError] = useState('');
+
+  // Deactivation (Ross Deactivate option through Ross Connect)
+  const [deactOpen, setDeactOpen] = useState(false);
+  const [deactAll, setDeactAll] = useState(false);
+  const [deactCodes, setDeactCodes] = useState('');
+  const [deactCheckOnly, setDeactCheckOnly] = useState(false);
+  const [deactConfirm, setDeactConfirm] = useState(false);
+  const [deactRunning, setDeactRunning] = useState(false);
+  const [deactResult, setDeactResult] = useState<ApplyPromotionsResult | null>(null);
 
   useEffect(() => {
     if (open) {
@@ -170,6 +183,42 @@ export const ApplyPromotionsDialog: React.FC<ApplyPromotionsDialogProps> = ({
     setConfirmLive(false);
   };
 
+  const parseCodes = (text: string) =>
+    Array.from(new Set(text.split(/[\s,;]+/).map((c) => c.trim().toUpperCase()).filter(Boolean)));
+
+  const toggleDeactivate = () => {
+    const next = !deactOpen;
+    setDeactOpen(next);
+    setDeactConfirm(false);
+    setDeactResult(null);
+    // prefill with the promotion selected for the run (single code)
+    if (next && !deactCodes && req.promotionFrom && req.promotionFrom === req.promotionTo) {
+      setDeactCodes(req.promotionFrom);
+    }
+  };
+
+  const runDeactivate = async () => {
+    // a real deactivation needs a second click; a check does not
+    if (!deactCheckOnly && !deactConfirm) {
+      setDeactConfirm(true);
+      setDeactResult(null);
+      return;
+    }
+    setDeactConfirm(false);
+    setDeactRunning(true);
+    setDeactResult(null);
+    const res = await rossConnectClient.deactivatePromotions(
+      config,
+      req.companyCode.trim(),
+      deactAll ? 'ALL' : parseCodes(deactCodes),
+      deactCheckOnly
+    );
+    setDeactRunning(false);
+    setDeactResult(res);
+    onDeactivated?.(res);
+    if (pickerOpen) loadPicker();
+  };
+
   const statusLabel = (s: string) => (s === '1' ? 'Active' : s === '0' ? 'Inactive' : s);
 
   const exportLinesCsv = async () => {
@@ -221,7 +270,7 @@ export const ApplyPromotionsDialog: React.FC<ApplyPromotionsDialogProps> = ({
   const outcome = result ? OUTCOME_STYLES[result.outcome] ?? OUTCOME_STYLES.error : null;
 
   return (
-    <Dialog open={open} onOpenChange={(o) => !running && onOpenChange(o)}>
+    <Dialog open={open} onOpenChange={(o) => !running && !deactRunning && onOpenChange(o)}>
       <DialogContent className="max-w-4xl bg-card border-border p-6 max-h-[92vh] flex flex-col overflow-hidden">
         <DialogHeader className="space-y-1">
           <div className="flex items-center gap-2">
@@ -348,6 +397,194 @@ export const ApplyPromotionsDialog: React.FC<ApplyPromotionsDialogProps> = ({
                       )}
                     </tbody>
                   </table>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Deactivate (Ross Deactivate option) */}
+          <div className="border border-border rounded-lg">
+            <button
+              type="button"
+              className="w-full flex items-center gap-1 px-3 py-2 text-xs font-medium text-left hover:bg-muted/50"
+              onClick={toggleDeactivate}
+              disabled={running || deactRunning}
+            >
+              {deactOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+              Deactivate promotions
+            </button>
+            {deactOpen && (
+              <div className="px-3 pb-3 space-y-2 text-xs">
+                <div className="flex flex-wrap items-center gap-4">
+                  <label className="flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="radio"
+                      checked={!deactAll}
+                      onChange={() => {
+                        setDeactAll(false);
+                        setDeactConfirm(false);
+                      }}
+                      disabled={deactRunning}
+                    />
+                    Selected promotion code(s)
+                  </label>
+                  <label className="flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="radio"
+                      checked={deactAll}
+                      onChange={() => {
+                        setDeactAll(true);
+                        setDeactConfirm(false);
+                      }}
+                      disabled={deactRunning}
+                    />
+                    All promotions in company {req.companyCode || '?'}
+                  </label>
+                  <label className="flex items-center gap-1.5 cursor-pointer ml-auto">
+                    <input
+                      type="checkbox"
+                      checked={deactCheckOnly}
+                      onChange={(e) => {
+                        setDeactCheckOnly(e.target.checked);
+                        setDeactConfirm(false);
+                      }}
+                      disabled={deactRunning}
+                    />
+                    Check only (no changes)
+                  </label>
+                </div>
+                {!deactAll && (
+                  <Input
+                    placeholder="Promotion code(s), separated by comma or space, e.g. TEST2, TEST3"
+                    value={deactCodes}
+                    onChange={(e) => {
+                      setDeactCodes(e.target.value.toUpperCase());
+                      setDeactConfirm(false);
+                    }}
+                    className="h-8 text-xs font-mono"
+                    disabled={deactRunning}
+                  />
+                )}
+                <p className="text-[10px] text-muted-foreground">
+                  Same as the Deactivate option of the Ross promotions screen: an active promotion that is still in use on
+                  open orders, invoices or credit notes is not deactivated. The promotion and its customer/product
+                  associations are set inactive.
+                </p>
+
+                {deactConfirm && (
+                  <div className="p-2 rounded border bg-rose-500/10 border-rose-500/30 text-rose-800 dark:text-rose-300 flex gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    <span>
+                      {deactAll ? (
+                        <>
+                          Deactivate <b>all</b> promotions of company {req.companyCode}?
+                        </>
+                      ) : (
+                        <>
+                          Deactivate <b>{parseCodes(deactCodes).join(', ')}</b>?
+                        </>
+                      )}{' '}
+                      Click <b>Confirm Deactivate</b> to continue.
+                    </span>
+                  </div>
+                )}
+
+                {deactRunning && (
+                  <div className="p-2 rounded border border-border flex items-center gap-2 text-muted-foreground">
+                    <RefreshCw className="w-4 h-4 animate-spin" />
+                    {deactCheckOnly ? 'Checking' : 'Deactivating'} promotions...
+                  </div>
+                )}
+
+                {deactResult && (
+                  <div className="space-y-2">
+                    <div
+                      className={`p-2 rounded border flex gap-2 ${
+                        deactResult.outcome === 'info'
+                          ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-800 dark:text-emerald-300'
+                          : deactResult.outcome === 'warn'
+                          ? 'bg-amber-500/10 border-amber-500/30 text-amber-800 dark:text-amber-300'
+                          : 'bg-rose-500/10 border-rose-500/30 text-rose-800 dark:text-rose-300'
+                      }`}
+                    >
+                      {deactResult.outcome === 'info' ? (
+                        <CheckCircle2 className="w-4 h-4 shrink-0" />
+                      ) : deactResult.outcome === 'warn' ? (
+                        <AlertTriangle className="w-4 h-4 shrink-0" />
+                      ) : (
+                        <XCircle className="w-4 h-4 shrink-0" />
+                      )}
+                      <span className="break-words">{deactResult.message}</span>
+                    </div>
+                    {deactResult.promotions.length > 0 && (
+                      <div className="max-h-48 overflow-y-auto border border-border rounded">
+                        <table className="w-full text-xs">
+                          <thead className="bg-muted/50 sticky top-0">
+                            <tr className="text-left">
+                              <th className="px-2 py-1">Program</th>
+                              <th className="px-2 py-1">Promotion</th>
+                              <th className="px-2 py-1">Description</th>
+                              <th className="px-2 py-1">Result</th>
+                              <th className="px-2 py-1">Reason</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {deactResult.promotions.map((p, i) => (
+                              <tr key={`${p.programId}|${p.promotionCode}|${i}`} className="border-t border-border">
+                                <td className="px-2 py-1 font-mono">{p.programId}</td>
+                                <td className="px-2 py-1 font-mono">{p.promotionCode}</td>
+                                <td className="px-2 py-1">{p.description}</td>
+                                <td className="px-2 py-1">
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded border ${
+                                      p.applyStatus === 'DISABLED'
+                                        ? STATUS_STYLES.APPLIED
+                                        : p.applyStatus === 'SIMULATED'
+                                        ? STATUS_STYLES.SIMULATED
+                                        : p.applyStatus === 'INACTIVE'
+                                        ? STATUS_STYLES.NO_RECORD
+                                        : STATUS_STYLES.FAILED
+                                    }`}
+                                  >
+                                    {DEACTIVATION_STATUS_LABELS[p.applyStatus] ?? p.applyStatus}
+                                  </span>
+                                </td>
+                                <td className="px-2 py-1">{p.applyStatusDesc}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div className="flex justify-end gap-2">
+                  {deactConfirm && (
+                    <Button variant="ghost" size="sm" className="text-xs" onClick={() => setDeactConfirm(false)}>
+                      Cancel
+                    </Button>
+                  )}
+                  <Button
+                    size="sm"
+                    variant={deactCheckOnly ? 'outline' : 'destructive'}
+                    className="text-xs"
+                    onClick={runDeactivate}
+                    disabled={
+                      running ||
+                      deactRunning ||
+                      !configured ||
+                      !req.companyCode.trim() ||
+                      (!deactAll && parseCodes(deactCodes).length === 0)
+                    }
+                  >
+                    {deactRunning ? (
+                      <RefreshCw className="w-3.5 h-3.5 mr-1 animate-spin" />
+                    ) : (
+                      <PowerOff className="w-3.5 h-3.5 mr-1" />
+                    )}
+                    {deactCheckOnly ? 'Check' : deactConfirm ? 'Confirm Deactivate' : 'Deactivate'}
+                  </Button>
                 </div>
               </div>
             )}

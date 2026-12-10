@@ -38,6 +38,10 @@ export function ConnectDatabase(arg1) {
   return window['go']['main']['App']['ConnectDatabase'](arg1);
 }
 
+export function DeactivatePromotions(arg1, arg2) {
+  return window['go']['main']['App']['DeactivatePromotions'](arg1, arg2);
+}
+
 export function DisconnectDatabase() {
   return window['go']['main']['App']['DisconnectDatabase']();
 }
