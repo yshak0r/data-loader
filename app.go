@@ -2,11 +2,14 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"dc-loader-wails/backend/csv"
 	"dc-loader-wails/backend/database"
@@ -24,6 +27,10 @@ type App struct {
 	scriptsMgr  *scripts.Manager
 	execMu      sync.Mutex
 	runningExec map[string]bool
+
+	// background promotion jobs started by this process: job id -> state
+	jobsMu   sync.Mutex
+	jobCalls map[string]*promoJobCall
 }
 
 // NewApp creates a new App application struct.
@@ -37,6 +44,7 @@ func NewApp() *App {
 		dbManager:   database.NewManager(),
 		scriptsMgr:  scripts.NewManager(),
 		runningExec: make(map[string]bool),
+		jobCalls:    make(map[string]*promoJobCall),
 	}
 }
 
@@ -337,6 +345,112 @@ func (a *App) ApplyPromotions(cfg models.RossConnectConfig, req models.ApplyProm
 func (a *App) DeactivatePromotions(cfg models.RossConnectConfig, req models.ApplyPromotionsRequest) *models.ApplyPromotionsResult {
 	req.Action = rossconnect.ActionDeactivate
 	return a.ApplyPromotions(cfg, req)
+}
+
+// ---------------------------------------------------------------------------
+// Background promotion jobs. The SOAP call is fired in a goroutine and the
+// UI polls the KAS_TP_PROMO_JOB* tables, so a run can take hours: the
+// service keeps working on the server even if the HTTP call times out.
+// ---------------------------------------------------------------------------
+
+// promoJobTimeoutSeconds is the HTTP timeout of a background call. The
+// progress comes from the database, so this only bounds the goroutine.
+const promoJobTimeoutSeconds = 12 * 60 * 60
+
+// promoJobStaleSeconds: a RUNNING job without progress for this long is
+// treated as dead (the service process was stopped).
+const promoJobStaleSeconds = 30 * 60
+
+type promoJobCall struct {
+	done    bool
+	callErr string
+}
+
+func newPromoJobID() string {
+	var b [2]byte
+	_, _ = rand.Read(b[:])
+	return "J" + time.Now().Format("060102150405") + hex.EncodeToString(b[:]) // 17 chars
+}
+
+// StartPromotionJob starts Apply Promotions as a background job and returns
+// the job id at once. Poll GetPromotionJob for progress and results.
+func (a *App) StartPromotionJob(cfg models.RossConnectConfig, req models.ApplyPromotionsRequest) (string, error) {
+	req.Action = rossconnect.ActionApply
+	if latest, err := a.dbManager.GetLatestPromotionJob(a.ctx, req.CompanyCode); err != nil {
+		return "", fmt.Errorf("cannot read the promotion job table (run tp_apply_promotions_patch.dml?): %w", err)
+	} else if latest != nil && (latest.Status == "RUNNING" || latest.Status == "QUEUED") &&
+		latest.SecondsSinceUpdate < promoJobStaleSeconds {
+		return "", fmt.Errorf("job %s is still running for company %s (%d of %d promotions done)",
+			latest.JobID, latest.CompanyCode, latest.PromosDone, latest.PromosTotal)
+	}
+	if !a.acquireExecLock("sales_orders") {
+		return "", fmt.Errorf("an execution is already running for sales orders, please wait for it to complete")
+	}
+
+	req.JobID = newPromoJobID()
+	call := &promoJobCall{}
+	a.jobsMu.Lock()
+	a.jobCalls[req.JobID] = call
+	a.jobsMu.Unlock()
+
+	if cfg.TimeoutSeconds < promoJobTimeoutSeconds {
+		cfg.TimeoutSeconds = promoJobTimeoutSeconds
+	}
+	go func() {
+		defer a.releaseExecLock("sales_orders")
+		res := rossconnect.ApplyPromotions(a.ctx, cfg, req)
+		a.jobsMu.Lock()
+		call.done = true
+		if res.Outcome == "error" || res.Outcome == "fatal" {
+			call.callErr = res.Message
+		}
+		a.jobsMu.Unlock()
+		runtime.EventsEmit(a.ctx, "dcload:promoJobCallEnded", map[string]string{"jobId": req.JobID})
+	}()
+	return req.JobID, nil
+}
+
+// GetPromotionJob returns the job progress, the promotion results, the
+// messages after msgAfter and, when includeLines, the order lines.
+func (a *App) GetPromotionJob(jobID string, msgAfter int, includeLines bool) (*models.PromotionJob, error) {
+	j, err := a.dbManager.GetPromotionJob(a.ctx, jobID, msgAfter, includeLines)
+	if err != nil {
+		return nil, err
+	}
+	a.jobsMu.Lock()
+	call := a.jobCalls[jobID]
+	if call != nil && call.done {
+		j.CallDone = true
+		j.CallError = call.callErr
+	}
+	a.jobsMu.Unlock()
+	if j.Result != nil {
+		rossconnect.SummariseJobResult(j.Result, j.Status == "FAILED" || j.Status == "ABANDONED")
+		switch j.Status {
+		case "CANCELLED", "ABANDONED", "FAILED":
+			j.Result.Message = j.Status + ": " + j.Result.Message
+			if j.Message != "" {
+				j.Result.Message += " " + j.Message
+			}
+		}
+	}
+	return j, nil
+}
+
+// GetLatestPromotionJob returns the newest job of the company (nil if none),
+// so the dialog can re-attach to a run that is still going.
+func (a *App) GetLatestPromotionJob(companyCode string) (*models.PromotionJob, error) {
+	return a.dbManager.GetLatestPromotionJob(a.ctx, companyCode)
+}
+
+// CancelPromotionJob asks the service to stop before the next promotion.
+func (a *App) CancelPromotionJob(jobID string) error {
+	return a.dbManager.RequestPromotionJobCancel(a.ctx, jobID)
+}
+
+// AbandonPromotionJob closes a job whose service process is gone.
+func (a *App) AbandonPromotionJob(jobID string) error {
+	return a.dbManager.MarkPromotionJobAbandoned(a.ctx, jobID, "Marked abandoned from the loader (no progress).")
 }
 
 // TestRossConnect checks endpoint, credentials and service access with a

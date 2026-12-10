@@ -3,11 +3,15 @@
 import {models} from '../models';
 import {scripts} from '../models';
 
+export function AbandonPromotionJob(arg1:string):Promise<void>;
+
 export function ActivateLicense(arg1:string):Promise<models.ActivateResult>;
 
 export function ApplyPromotions(arg1:models.RossConnectConfig,arg2:models.ApplyPromotionsRequest):Promise<models.ApplyPromotionsResult>;
 
 export function AuthenticateOperator(arg1:string):Promise<models.OperatorLoginResult>;
+
+export function CancelPromotionJob(arg1:string):Promise<void>;
 
 export function CleanInventoryTables():Promise<models.CleanTableResult>;
 
@@ -49,9 +53,13 @@ export function GetColumnDistinctValues(arg1:models.DistinctValuesParams):Promis
 
 export function GetDatabaseStatus():Promise<models.ConnectionStatus>;
 
+export function GetLatestPromotionJob(arg1:string):Promise<models.PromotionJob>;
+
 export function GetLicenseStatus():Promise<models.LicenseStatus>;
 
 export function GetMachineFingerprint():Promise<string>;
+
+export function GetPromotionJob(arg1:string,arg2:number,arg3:boolean):Promise<models.PromotionJob>;
 
 export function GetStagingCounts(arg1:string):Promise<models.GridCounts>;
 
@@ -80,6 +88,8 @@ export function RevokeLicense():Promise<models.ActivateResult>;
 export function SaveFileDialog(arg1:string,arg2:string):Promise<models.SaveFileResult>;
 
 export function SetSqlScript(arg1:string,arg2:scripts.ScriptSlot,arg3:string,arg4:string,arg5:string):Promise<scripts.ScriptSlotInfo>;
+
+export function StartPromotionJob(arg1:models.RossConnectConfig,arg2:models.ApplyPromotionsRequest):Promise<string>;
 
 export function TestDatabaseConnection(arg1:models.DatabaseConfig):Promise<models.ConnectionResult>;
 

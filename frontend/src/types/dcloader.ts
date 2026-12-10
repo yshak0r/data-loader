@@ -361,6 +361,8 @@ export interface ApplyPromotionsRequest {
   simulate: boolean;
   /** '' / 'APPLY' = activate and apply; 'DEACTIVATE' = Ross Deactivate option. */
   action?: 'APPLY' | 'DEACTIVATE' | '';
+  /** set for background jobs (KAS_TP_PROMO_JOB* tables) */
+  jobId?: string;
 }
 
 export type PromotionApplyStatus =
@@ -451,4 +453,28 @@ export interface PromotionLineRow {
   newDiscount: number;
   lineDiscountPercent: number;
   lineTax: number;
+}
+
+/** Background Apply Promotions job (read from the KAS_TP_PROMO_JOB* tables) */
+export interface PromotionJob {
+  jobId: string;
+  companyCode: string;
+  action: string;
+  simulate: boolean;
+  /** QUEUED RUNNING DONE FAILED CANCELLED ABANDONED */
+  status: string;
+  cancelRequested: boolean;
+  promosTotal: number;
+  promosDone: number;
+  currentPromotion: string;
+  message: string;
+  startedAt: string;
+  updatedAt: string;
+  endedAt: string;
+  secondsSinceUpdate: number;
+  found: boolean;
+  callError: string;
+  callDone: boolean;
+  result: ApplyPromotionsResult | null;
+  lastMessageNo: number;
 }

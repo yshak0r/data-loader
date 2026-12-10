@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Percent,
   Play,
@@ -14,6 +14,7 @@ import {
   ChevronRight,
   Settings,
   PowerOff,
+  Square,
 } from 'lucide-react';
 import {
   Dialog,
@@ -29,11 +30,14 @@ import { Label } from '../ui/label';
 import {
   ApplyPromotionsRequest,
   ApplyPromotionsResult,
+  PromotionJob,
   PromotionListItem,
   RossConnectConfig,
 } from '../../types/dcloader';
 import {
   DEACTIVATION_STATUS_LABELS,
+  JOB_FINAL_STATUSES,
+  JOB_STALE_SECONDS,
   isRossConnectConfigured,
   promotionLinesToCsv,
   promotionResultsToCsv,
@@ -127,12 +131,133 @@ export const ApplyPromotionsDialog: React.FC<ApplyPromotionsDialogProps> = ({
   const [deactRunning, setDeactRunning] = useState(false);
   const [deactResult, setDeactResult] = useState<ApplyPromotionsResult | null>(null);
 
+  // Background job (the service writes progress to the KAS_TP_PROMO_JOB* tables)
+  const [job, setJob] = useState<PromotionJob | null>(null);
+  const [jobError, setJobError] = useState('');
+  const [cancelling, setCancelling] = useState(false);
+  const pollRef = useRef<{ jobId: string; msgAfter: number; messages: ApplyPromotionsResult['messages']; timer?: number; started: number } | null>(null);
+
+  const stopPolling = () => {
+    if (pollRef.current?.timer) window.clearTimeout(pollRef.current.timer);
+    pollRef.current = null;
+  };
+
+  const finishJob = (res: ApplyPromotionsResult) => {
+    stopPolling();
+    setRunning(false);
+    setCancelling(false);
+    setResult(res);
+    onComplete(res);
+  };
+
+  const poll = async () => {
+    const st = pollRef.current;
+    if (!st) return;
+    try {
+      const j = await rossConnectClient.getPromotionJob(st.jobId, st.msgAfter, false);
+      if (pollRef.current !== st) return; // stopped meanwhile
+      if (j) {
+        setJobError('');
+        if (j.result) {
+          st.messages = [...st.messages, ...j.result.messages];
+          st.msgAfter = j.lastMessageNo;
+        }
+        setJob(j);
+        const elapsed = Date.now() - st.started;
+        if (!j.found && j.callDone) {
+          // the call returned without the service registering the job
+          const msg = j.callError
+            ? `Ross Connect call failed: ${j.callError}`
+            : 'The service returned without recording the job. Deploy the updated TP_S_L_APPLY_PROMOTIONS / RS_APPLY_PROMOTIONS and run tp_apply_promotions_patch.dml.';
+          finishJob({ ...errorJobResult(msg), durationMs: elapsed });
+          return;
+        }
+        if (j.found && JOB_FINAL_STATUSES.includes(j.status)) {
+          const full = await rossConnectClient.getPromotionJob(st.jobId, st.msgAfter, true);
+          const res = (full?.result ?? j.result)!;
+          st.messages = [...st.messages, ...(full?.result?.messages ?? [])];
+          finishJob({ ...res, messages: st.messages, durationMs: elapsed, request: { ...req, jobId: st.jobId } });
+          return;
+        }
+        if (j.result) setResult({ ...j.result, messages: st.messages, durationMs: elapsed });
+      }
+    } catch (err: any) {
+      setJobError(err?.message || String(err));
+    }
+    if (pollRef.current === st) st.timer = window.setTimeout(poll, 3000);
+  };
+
+  const errorJobResult = (msg: string): ApplyPromotionsResult => ({
+    outcome: 'error',
+    errorOccurred: '',
+    message: msg,
+    simulate: req.simulate,
+    request: req,
+    promotions: [],
+    lines: [],
+    messages: [],
+    summary: { total: 0, byStatus: {}, linesQualified: 0, linesApplied: 0, linesFailed: 0 },
+    durationMs: 0,
+    startedAt: '',
+    rawRequest: '',
+    rawResponse: '',
+  });
+
+  const attach = (jobId: string, startedMs: number) => {
+    stopPolling();
+    pollRef.current = { jobId, msgAfter: 0, messages: [], started: startedMs };
+    setRunning(true);
+    setResult(null);
+    setJobError('');
+    poll();
+  };
+
   useEffect(() => {
     if (open) {
       setReq((r) => ({ ...r, companyCode: r.companyCode || companyCode }));
       setConfirmLive(false);
+      // re-attach to a job still running on the server
+      const co = (req.companyCode || companyCode || '').trim();
+      if (co && !pollRef.current) {
+        rossConnectClient
+          .getLatestPromotionJob(co)
+          .then((j) => {
+            if (j && (j.status === 'RUNNING' || j.status === 'QUEUED') && !pollRef.current) {
+              setReq((r) => ({ ...r, simulate: j.simulate }));
+              setJob(j);
+              attach(j.jobId, Date.now() - j.secondsSinceUpdate * 1000);
+            }
+          })
+          .catch(() => undefined); // job tables not created yet
+      }
+    } else {
+      stopPolling(); // the job keeps running on the server
+      setRunning(false);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, companyCode]);
+
+  useEffect(() => () => stopPolling(), []);
+
+  const cancelJob = async () => {
+    if (!job) return;
+    setCancelling(true);
+    try {
+      await rossConnectClient.cancelPromotionJob(job.jobId);
+    } catch (err: any) {
+      setJobError(err?.message || String(err));
+      setCancelling(false);
+    }
+  };
+
+  const abandonJob = async () => {
+    if (!job) return;
+    try {
+      await rossConnectClient.abandonPromotionJob(job.jobId);
+    } catch (err: any) {
+      setJobError(err?.message || String(err));
+    }
+  };
 
   const configured = isRossConnectConfigured(config);
   const blankPromoRange = !req.promotionFrom.trim() && !req.promotionTo.trim() && !req.programFrom.trim() && !req.programTo.trim();
@@ -151,12 +276,18 @@ export const ApplyPromotionsDialog: React.FC<ApplyPromotionsDialogProps> = ({
     setReq(call);
     setRunning(true);
     setResult(null);
+    setJob(null);
     setConfirmLive(false);
     onStart(call);
-    const res = await rossConnectClient.applyPromotions(config, call);
-    setRunning(false);
-    setResult(res);
-    onComplete(res);
+    try {
+      const jobId = await rossConnectClient.startPromotionJob(config, call);
+      attach(jobId, Date.now());
+    } catch (err: any) {
+      const res = errorJobResult(err?.message || String(err));
+      setRunning(false);
+      setResult({ ...res, simulate, request: call });
+      onComplete({ ...res, simulate, request: call });
+    }
   };
 
   const loadPicker = async () => {
@@ -270,7 +401,7 @@ export const ApplyPromotionsDialog: React.FC<ApplyPromotionsDialogProps> = ({
   const outcome = result ? OUTCOME_STYLES[result.outcome] ?? OUTCOME_STYLES.error : null;
 
   return (
-    <Dialog open={open} onOpenChange={(o) => !running && !deactRunning && onOpenChange(o)}>
+    <Dialog open={open} onOpenChange={(o) => !deactRunning && onOpenChange(o)}>
       <DialogContent className="max-w-4xl bg-card border-border p-6 max-h-[92vh] flex flex-col overflow-hidden">
         <DialogHeader className="space-y-1">
           <div className="flex items-center gap-2">
@@ -599,9 +730,43 @@ export const ApplyPromotionsDialog: React.FC<ApplyPromotionsDialogProps> = ({
           )}
 
           {running && (
-            <div className="p-3 rounded-lg border border-border text-xs flex items-center gap-2 text-muted-foreground">
-              <RefreshCw className="w-4 h-4 animate-spin" />
-              {req.simulate ? 'Simulating' : 'Applying'} promotions… this can take several minutes on large ranges.
+            <div className="p-3 rounded-lg border border-border text-xs space-y-2">
+              <div className="flex items-center gap-2 text-muted-foreground">
+                <RefreshCw className="w-4 h-4 animate-spin" />
+                <span className="flex-1">
+                  {req.simulate ? 'Simulating' : 'Applying'} promotions on the server
+                  {job?.found
+                    ? ` — ${job.promosDone} of ${job.promosTotal} done${job.currentPromotion ? `, last: ${job.currentPromotion}` : ''}`
+                    : ' — waiting for the service to start the job…'}
+                  {job?.cancelRequested && ' — cancel requested, stopping after the current promotion'}
+                </span>
+                {job?.found && (
+                  <Button variant="outline" size="sm" className="h-7 text-xs" onClick={cancelJob} disabled={cancelling || job.cancelRequested}>
+                    <Square className="w-3 h-3 mr-1" /> {cancelling || job.cancelRequested ? 'Cancelling…' : 'Cancel'}
+                  </Button>
+                )}
+              </div>
+              {job?.found && job.promosTotal > 0 && (
+                <div className="h-1.5 rounded bg-muted overflow-hidden">
+                  <div className="h-full bg-purple-600 transition-all" style={{ width: `${Math.min(100, (job.promosDone / job.promosTotal) * 100)}%` }} />
+                </div>
+              )}
+              <div className="text-[11px] text-muted-foreground">
+                Job {job?.jobId ?? '…'}. The run continues on the server if you close this dialog; reopen it to follow the progress.
+              </div>
+              {job?.found && job.secondsSinceUpdate > JOB_STALE_SECONDS && (
+                <div className="flex items-center gap-2 text-amber-600 dark:text-amber-400">
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  <span className="flex-1">
+                    No progress for {Math.round(job.secondsSinceUpdate / 60)} min. A single large promotion can take this long; if the
+                    Connect service was restarted, mark the job abandoned.
+                  </span>
+                  <Button variant="outline" size="sm" className="h-7 text-xs" onClick={abandonJob}>
+                    Mark abandoned
+                  </Button>
+                </div>
+              )}
+              {jobError && <div className="text-red-600 dark:text-red-400">Progress read failed: {jobError}</div>}
             </div>
           )}
 
@@ -796,8 +961,8 @@ export const ApplyPromotionsDialog: React.FC<ApplyPromotionsDialogProps> = ({
               <Download className="w-3.5 h-3.5 mr-1" /> Export CSV
             </Button>
           )}
-          <Button variant="outline" size="sm" className="text-xs" onClick={() => onOpenChange(false)} disabled={running}>
-            Close
+          <Button variant="outline" size="sm" className="text-xs" onClick={() => onOpenChange(false)} disabled={deactRunning}>
+            {running ? 'Close (keeps running)' : 'Close'}
           </Button>
           <Button
             variant="outline"

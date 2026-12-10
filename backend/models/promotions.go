@@ -29,6 +29,9 @@ type ApplyPromotionsRequest struct {
 	// Action is "" / "APPLY" (activate and apply) or "DEACTIVATE" (the
 	// Deactivate menu option of the Ross promotions screen).
 	Action string `json:"action"`
+	// JobID, when set, runs the call as a background job: the service
+	// also writes its progress and results to the KAS_TP_PROMO_JOB* tables.
+	JobID string `json:"jobId"`
 }
 
 // PromotionResultRow is one TP_APPLY_PROMOTIONS_VT row returned by the service.
@@ -115,4 +118,36 @@ type PromotionListItem struct {
 	Status         string `json:"status"`
 	EffectiveStart string `json:"effectiveStart"`
 	EffectiveEnd   string `json:"effectiveEnd"`
+}
+
+// PromotionJob is a snapshot of a background Apply Promotions job, read
+// from the KAS_TP_PROMO_JOB* tables while the SOAP call is still running.
+type PromotionJob struct {
+	JobID            string `json:"jobId"`
+	CompanyCode      string `json:"companyCode"`
+	Action           string `json:"action"`
+	Simulate         bool   `json:"simulate"`
+	Status           string `json:"status"` // QUEUED RUNNING DONE FAILED CANCELLED ABANDONED
+	CancelRequested  bool   `json:"cancelRequested"`
+	PromosTotal      int    `json:"promosTotal"`
+	PromosDone       int    `json:"promosDone"`
+	CurrentPromotion string `json:"currentPromotion"`
+	Message          string `json:"message"`
+	StartedAt        string `json:"startedAt"`
+	UpdatedAt        string `json:"updatedAt"`
+	EndedAt          string `json:"endedAt"`
+	// SecondsSinceUpdate is measured on the database server clock.
+	SecondsSinceUpdate int `json:"secondsSinceUpdate"`
+	// Found is false while the service has not registered the job yet.
+	Found bool `json:"found"`
+	// CallError is set when the SOAP call itself failed before the service
+	// could register the job (bad credentials, endpoint down...).
+	CallError string `json:"callError"`
+	// CallDone is true once the SOAP call of this process has returned.
+	CallDone bool `json:"callDone"`
+	// Result holds the rows saved so far (lines only when requested).
+	Result *ApplyPromotionsResult `json:"result"`
+	// LastMessageNo is the highest message number returned; pass it back
+	// as msgAfter to fetch only new messages.
+	LastMessageNo int `json:"lastMessageNo"`
 }

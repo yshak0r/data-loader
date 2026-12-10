@@ -3,6 +3,7 @@ import { models } from '@/../wailsjs/go/models';
 import {
   ApplyPromotionsRequest,
   ApplyPromotionsResult,
+  PromotionJob,
   PromotionListItem,
   RossConnectConfig,
 } from '@/types/dcloader';
@@ -76,7 +77,41 @@ function normalise(res: models.ApplyPromotionsResult): ApplyPromotionsResult {
   };
 }
 
+function normaliseJob(j: models.PromotionJob | null): PromotionJob | null {
+  if (!j) return null;
+  const job = j as unknown as PromotionJob;
+  return { ...job, result: job.result ? normalise(job.result as any) : null };
+}
+
+export const JOB_FINAL_STATUSES = ['DONE', 'FAILED', 'CANCELLED', 'ABANDONED'];
+/** seconds without progress before a RUNNING job is shown as stalled */
+export const JOB_STALE_SECONDS = 30 * 60;
+
 export const rossConnectClient = {
+  /** Starts Apply Promotions as a background job; returns the job id. */
+  async startPromotionJob(cfg: RossConnectConfig, req: ApplyPromotionsRequest): Promise<string> {
+    return App.StartPromotionJob(
+      models.RossConnectConfig.createFrom(cfg),
+      models.ApplyPromotionsRequest.createFrom(req)
+    );
+  },
+
+  async getPromotionJob(jobId: string, msgAfter: number, includeLines: boolean): Promise<PromotionJob | null> {
+    return normaliseJob(await App.GetPromotionJob(jobId, msgAfter, includeLines));
+  },
+
+  async getLatestPromotionJob(companyCode: string): Promise<PromotionJob | null> {
+    return normaliseJob(await App.GetLatestPromotionJob(companyCode));
+  },
+
+  cancelPromotionJob(jobId: string): Promise<void> {
+    return App.CancelPromotionJob(jobId);
+  },
+
+  abandonPromotionJob(jobId: string): Promise<void> {
+    return App.AbandonPromotionJob(jobId);
+  },
+
   async applyPromotions(cfg: RossConnectConfig, req: ApplyPromotionsRequest): Promise<ApplyPromotionsResult> {
     try {
       const res = await App.ApplyPromotions(

@@ -155,6 +155,10 @@ func BuildApplyPromotionsMethod(cfg models.RossConnectConfig, req models.ApplyPr
 	if action := strings.ToUpper(strings.TrimSpace(req.Action)); action != "" && action != ActionApply {
 		row = append(row, Field{"TP_ACTION", action})
 	}
+	// TP_JOB_ID is only sent for background jobs.
+	if job := strings.TrimSpace(req.JobID); job != "" {
+		row = append(row, Field{"TP_JOB_ID", job})
+	}
 	return BuildMethodXML(ns, db, ServiceApplyPromotions,
 		[]Param{
 			{"ERROR_OCCURRED", "0"},
@@ -439,6 +443,38 @@ func MapApplyPromotions(m *MethodResult, out *models.ApplyPromotionsResult) {
 		out.Outcome = "fatal"
 	default:
 		out.Outcome = "warn"
+	}
+	out.Message = summaryMessage(out)
+}
+
+// SummariseJobResult fills Summary, Outcome and Message of a result built
+// from the job tables (same rules as a SOAP response). failed = the job
+// ended with FAILED.
+func SummariseJobResult(out *models.ApplyPromotionsResult, failed bool) {
+	out.Summary = models.PromotionSummary{ByStatus: map[string]int{}}
+	ok := true
+	for _, p := range out.Promotions {
+		out.Summary.Total++
+		out.Summary.ByStatus[p.ApplyStatus]++
+		out.Summary.LinesQualified += p.LinesQualified
+		out.Summary.LinesApplied += p.LinesApplied
+		out.Summary.LinesFailed += p.LinesFailed
+		switch p.ApplyStatus {
+		case "APPLIED", "SIMULATED", "DISABLED":
+		default:
+			ok = false
+		}
+	}
+	switch {
+	case failed && len(out.Promotions) == 0:
+		out.Outcome = "fatal"
+		out.ErrorOccurred = "1"
+	case failed || !ok:
+		out.Outcome = "warn"
+		out.ErrorOccurred = "1"
+	default:
+		out.Outcome = "info"
+		out.ErrorOccurred = "0"
 	}
 	out.Message = summaryMessage(out)
 }

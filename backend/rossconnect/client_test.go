@@ -262,3 +262,27 @@ func TestDeactivateRequestAndSummary(t *testing.T) {
 		t.Errorf("message %q", out.Message)
 	}
 }
+
+func TestJobIDAndJobSummary(t *testing.T) {
+	cfg := models.RossConnectConfig{}
+	m := BuildApplyPromotionsMethod(cfg, models.ApplyPromotionsRequest{CompanyCode: "01", JobID: "J2612101200001a2b"})
+	if !strings.Contains(m, "<TP_JOB_ID>J2612101200001a2b</TP_JOB_ID>") {
+		t.Fatalf("job id not sent: %s", m)
+	}
+	if strings.Contains(BuildApplyPromotionsMethod(cfg, models.ApplyPromotionsRequest{CompanyCode: "01"}), "TP_JOB_ID") {
+		t.Fatal("TP_JOB_ID must not be sent without a job")
+	}
+	out := &models.ApplyPromotionsResult{Promotions: []models.PromotionResultRow{
+		{PromotionCode: "A", ApplyStatus: "APPLIED", LinesQualified: 3, LinesApplied: 3},
+		{PromotionCode: "B", ApplyStatus: "PARTIAL", LinesQualified: 2, LinesApplied: 1, LinesFailed: 1},
+	}}
+	SummariseJobResult(out, false)
+	if out.Outcome != "warn" || out.Summary.Total != 2 || out.Summary.LinesApplied != 4 || out.Message == "" {
+		t.Fatalf("unexpected summary: %+v", out)
+	}
+	empty := &models.ApplyPromotionsResult{}
+	SummariseJobResult(empty, true)
+	if empty.Outcome != "fatal" {
+		t.Fatalf("failed job without results must be fatal, got %s", empty.Outcome)
+	}
+}
