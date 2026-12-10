@@ -52,6 +52,7 @@ function errorResult(req: ApplyPromotionsRequest, message: string): ApplyPromoti
     simulate: req.simulate,
     request: req,
     promotions: [],
+    lines: [],
     messages: [],
     summary: { total: 0, byStatus: {}, linesQualified: 0, linesApplied: 0, linesFailed: 0 },
     durationMs: 0,
@@ -66,6 +67,7 @@ function normalise(res: models.ApplyPromotionsResult): ApplyPromotionsResult {
   return {
     ...r,
     promotions: r.promotions ?? [],
+    lines: r.lines ?? [],
     messages: r.messages ?? [],
     summary: {
       ...r.summary,
@@ -138,6 +140,29 @@ export function promotionResultsToCsv(result: ApplyPromotionsResult): string {
       p.linesApplied,
       p.linesFailed,
       p.applyStatusDesc,
+    ]
+      .map(esc)
+      .join(',')
+  );
+  return [header.join(','), ...lines].join('\n');
+}
+
+/** CSV export of the qualified order lines (preview grid). */
+export function promotionLinesToCsv(result: ApplyPromotionsResult): string {
+  const esc = (v: unknown) => {
+    const s = String(v ?? '');
+    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const header = [
+    'Promotion', 'Division', 'Order', 'Line', 'Customer', 'Warehouse', 'Product', 'Price Type', 'Price Date',
+    'Order Qty', 'Unit', 'Price Qty', 'Price Unit', 'Sales Price', 'Line Value', 'Current Discount',
+    'New Discount', 'Discount %', 'Line Tax',
+  ];
+  const lines = result.lines.map((l) =>
+    [
+      l.promotionCode, l.division, l.orderNumber, l.orderLineNumber, l.customerNumber, l.warehouse, l.partCode,
+      l.priceType, l.priceDate, l.orderQuantity, l.unitSales, l.priceQuantity, l.unitPrice, l.salesPrice,
+      l.lineValue, l.currentDiscount, l.newDiscount, l.lineDiscountPercent, l.lineTax,
     ]
       .map(esc)
       .join(',')

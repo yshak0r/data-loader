@@ -128,6 +128,54 @@ export namespace models {
 	        this.sortOrder = source["sortOrder"];
 	    }
 	}
+	export class PromotionLineRow {
+	    promotionCode: string;
+	    division: string;
+	    orderNumber: string;
+	    orderLineNumber: string;
+	    customerNumber: string;
+	    warehouse: string;
+	    partCode: string;
+	    priceType: string;
+	    priceDate: string;
+	    orderQuantity: number;
+	    unitSales: string;
+	    priceQuantity: number;
+	    unitPrice: string;
+	    salesPrice: number;
+	    lineValue: number;
+	    currentDiscount: number;
+	    newDiscount: number;
+	    lineDiscountPercent: number;
+	    lineTax: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new PromotionLineRow(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.promotionCode = source["promotionCode"];
+	        this.division = source["division"];
+	        this.orderNumber = source["orderNumber"];
+	        this.orderLineNumber = source["orderLineNumber"];
+	        this.customerNumber = source["customerNumber"];
+	        this.warehouse = source["warehouse"];
+	        this.partCode = source["partCode"];
+	        this.priceType = source["priceType"];
+	        this.priceDate = source["priceDate"];
+	        this.orderQuantity = source["orderQuantity"];
+	        this.unitSales = source["unitSales"];
+	        this.priceQuantity = source["priceQuantity"];
+	        this.unitPrice = source["unitPrice"];
+	        this.salesPrice = source["salesPrice"];
+	        this.lineValue = source["lineValue"];
+	        this.currentDiscount = source["currentDiscount"];
+	        this.newDiscount = source["newDiscount"];
+	        this.lineDiscountPercent = source["lineDiscountPercent"];
+	        this.lineTax = source["lineTax"];
+	    }
+	}
 	export class PromotionResultRow {
 	    companyCode: string;
 	    programId: string;
@@ -165,6 +213,7 @@ export namespace models {
 	    simulate: boolean;
 	    request: ApplyPromotionsRequest;
 	    promotions: PromotionResultRow[];
+	    lines: PromotionLineRow[];
 	    messages: RossMessage[];
 	    summary: PromotionSummary;
 	    durationMs: number;
@@ -184,6 +233,7 @@ export namespace models {
 	        this.simulate = source["simulate"];
 	        this.request = this.convertValues(source["request"], ApplyPromotionsRequest);
 	        this.promotions = this.convertValues(source["promotions"], PromotionResultRow);
+	        this.lines = this.convertValues(source["lines"], PromotionLineRow);
 	        this.messages = this.convertValues(source["messages"], RossMessage);
 	        this.summary = this.convertValues(source["summary"], PromotionSummary);
 	        this.durationMs = source["durationMs"];
@@ -667,6 +717,7 @@ export namespace models {
 		    return a;
 		}
 	}
+	
 	export class PromotionListItem {
 	    programId: string;
 	    promotionCode: string;

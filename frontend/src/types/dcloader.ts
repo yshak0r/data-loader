@@ -410,6 +410,7 @@ export interface ApplyPromotionsResult {
   simulate: boolean;
   request: ApplyPromotionsRequest;
   promotions: PromotionResultRow[];
+  lines: PromotionLineRow[];
   messages: RossMessage[];
   summary: PromotionSummary;
   durationMs: number;
@@ -425,4 +426,27 @@ export interface PromotionListItem {
   status: string;
   effectiveStart: string;
   effectiveEnd: string;
+}
+
+/** Qualified order line with its calculated discount (TP_APPLY_PROMO_LINES_VT). */
+export interface PromotionLineRow {
+  promotionCode: string;
+  division: string;
+  orderNumber: string;
+  orderLineNumber: string;
+  customerNumber: string;
+  warehouse: string;
+  partCode: string;
+  priceType: string;
+  priceDate: string;
+  orderQuantity: number;
+  unitSales: string;
+  priceQuantity: number;
+  unitPrice: string;
+  salesPrice: number;
+  lineValue: number;
+  currentDiscount: number;
+  newDiscount: number;
+  lineDiscountPercent: number;
+  lineTax: number;
 }

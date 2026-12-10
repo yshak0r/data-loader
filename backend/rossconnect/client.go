@@ -28,6 +28,7 @@ const (
 	ServiceApplyPromotions = "RS_APPLY_PROMOTIONS"
 	TableApplyRequest      = "RS_TP_APPLY_PROMO_REQUEST"
 	TableApplyResults      = "TP_APPLY_PROMOTIONS_VT"
+	TableApplyLines        = "TP_APPLY_PROMO_LINES_VT"
 	TableMessages          = "RS_SYS_MESSAGES"
 
 	maskedPassword = "********"
@@ -341,6 +342,14 @@ func atoi(s string) int {
 	return n
 }
 
+func atof(s string) float64 {
+	f, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
+	if err != nil {
+		return 0
+	}
+	return f
+}
+
 // MapApplyPromotions turns a parsed <method> into the UI result
 // (promotions, messages, summary, outcome).
 func MapApplyPromotions(m *MethodResult, out *models.ApplyPromotionsResult) {
@@ -368,6 +377,32 @@ func MapApplyPromotions(m *MethodResult, out *models.ApplyPromotionsResult) {
 		out.Summary.LinesQualified += p.LinesQualified
 		out.Summary.LinesApplied += p.LinesApplied
 		out.Summary.LinesFailed += p.LinesFailed
+	}
+
+	lines := m.Tables[TableApplyLines]
+	out.Lines = make([]models.PromotionLineRow, 0, len(lines))
+	for _, r := range lines {
+		out.Lines = append(out.Lines, models.PromotionLineRow{
+			PromotionCode:       r["TP_PROMOTION_CODE"],
+			Division:            r["DIVISION"],
+			OrderNumber:         r["ORDER_NUMBER"],
+			OrderLineNumber:     r["ORDER_LINE_NUMBER"],
+			CustomerNumber:      r["CUSTOMER_NUMBER"],
+			Warehouse:           r["WAREHOUSE"],
+			PartCode:            r["PART_CODE"],
+			PriceType:           r["PRICE_TYPE"],
+			PriceDate:           r["PRICE_DATE"],
+			OrderQuantity:       atof(r["ORDER_QUANTITY"]),
+			UnitSales:           r["UNIT_SALES"],
+			PriceQuantity:       atof(r["PRICE_QUANTITY"]),
+			UnitPrice:           r["UNIT_PRICE"],
+			SalesPrice:          atof(r["SALES_PRICE"]),
+			LineValue:           atof(r["TP_LINE_VALUE"]),
+			CurrentDiscount:     atof(r["TP_CURRENT_DISCOUNT"]),
+			NewDiscount:         atof(r["LINE_DISCOUNT"]),
+			LineDiscountPercent: atof(r["LINE_DISCOUNT_PERCENT"]),
+			LineTax:             atof(r["LINE_TAX"]),
+		})
 	}
 
 	msgs := m.Tables[TableMessages]
@@ -449,6 +484,7 @@ func ApplyPromotions(ctx context.Context, cfg models.RossConnectConfig, req mode
 		Request:    req,
 		StartedAt:  start.Format(time.RFC3339),
 		Promotions: []models.PromotionResultRow{},
+		Lines:      []models.PromotionLineRow{},
 		Messages:   []models.RossMessage{},
 		Summary:    models.PromotionSummary{ByStatus: map[string]int{}},
 	}

@@ -320,6 +320,7 @@ func (a *App) ApplyPromotions(cfg models.RossConnectConfig, req models.ApplyProm
 			Simulate:   req.Simulate,
 			Request:    req,
 			Promotions: []models.PromotionResultRow{},
+			Lines:      []models.PromotionLineRow{},
 			Messages:   []models.RossMessage{},
 			Summary:    models.PromotionSummary{ByStatus: map[string]int{}},
 		}

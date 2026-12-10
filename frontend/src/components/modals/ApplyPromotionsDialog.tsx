@@ -33,6 +33,7 @@ import {
 } from '../../types/dcloader';
 import {
   isRossConnectConfigured,
+  promotionLinesToCsv,
   promotionResultsToCsv,
   rossConnectClient,
 } from '../../lib/rossConnectClient';
@@ -103,6 +104,8 @@ export const ApplyPromotionsDialog: React.FC<ApplyPromotionsDialogProps> = ({
   const [confirmLive, setConfirmLive] = useState(false);
   const [showMessages, setShowMessages] = useState(false);
   const [showRaw, setShowRaw] = useState(false);
+  const [showLines, setShowLines] = useState(true);
+  const [lineFilter, setLineFilter] = useState('');
 
   // Picker
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -167,6 +170,17 @@ export const ApplyPromotionsDialog: React.FC<ApplyPromotionsDialogProps> = ({
     setConfirmLive(false);
   };
 
+  const statusLabel = (s: string) => (s === '1' ? 'Active' : s === '0' ? 'Inactive' : s);
+
+  const exportLinesCsv = async () => {
+    if (!result) return;
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    await dbClient.saveFileDialog(
+      `promotion_lines_${result.simulate ? 'simulate' : 'live'}_${stamp}.csv`,
+      promotionLinesToCsv(result)
+    );
+  };
+
   const exportCsv = async () => {
     if (!result) return;
     const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
@@ -180,6 +194,29 @@ export const ApplyPromotionsDialog: React.FC<ApplyPromotionsDialogProps> = ({
     () => (result ? Object.entries(result.summary.byStatus).sort((a, b) => b[1] - a[1]) : []),
     [result]
   );
+
+  const filteredLines = useMemo(() => {
+    if (!result) return [];
+    const f = lineFilter.trim().toUpperCase();
+    if (!f) return result.lines;
+    return result.lines.filter((l) =>
+      [l.promotionCode, l.orderNumber, l.customerNumber, l.partCode, l.warehouse, l.priceType]
+        .some((v) => (v ?? '').toUpperCase().includes(f))
+    );
+  }, [result, lineFilter]);
+
+  const lineTotals = useMemo(() => {
+    const orders = new Set(filteredLines.map((l) => `${l.division}|${l.orderNumber}`));
+    return {
+      orders: orders.size,
+      value: filteredLines.reduce((a, l) => a + (l.lineValue || 0), 0),
+      current: filteredLines.reduce((a, l) => a + (l.currentDiscount || 0), 0),
+      next: filteredLines.reduce((a, l) => a + (l.newDiscount || 0), 0),
+    };
+  }, [filteredLines]);
+
+  const money = (n: number) => (n ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const qty = (n: number) => (n ?? 0).toLocaleString(undefined, { maximumFractionDigits: 3 });
 
   const outcome = result ? OUTCOME_STYLES[result.outcome] ?? OUTCOME_STYLES.error : null;
 
@@ -215,7 +252,8 @@ export const ApplyPromotionsDialog: React.FC<ApplyPromotionsDialogProps> = ({
             <Info className="w-4 h-4 shrink-0 text-sky-500" />
             <span>
               Promotions are applied to <b>every open sales order</b> in the company that qualifies for the selected
-              promotions — not only the orders from the last load. Simulate first to see how many lines qualify.
+              promotions — not only the orders from the last load. Simulate first to see which lines qualify and the
+              discount each would get. Inactive promotions are simulated as if activated; nothing is saved.
             </span>
           </div>
 
@@ -295,7 +333,7 @@ export const ApplyPromotionsDialog: React.FC<ApplyPromotionsDialogProps> = ({
                           <td className="px-2 py-1 font-mono">{p.programId}</td>
                           <td className="px-2 py-1 font-mono">{p.promotionCode}</td>
                           <td className="px-2 py-1">{p.description}</td>
-                          <td className="px-2 py-1">{p.status}</td>
+                          <td className="px-2 py-1">{statusLabel(p.status)}</td>
                           <td className="px-2 py-1 whitespace-nowrap">
                             {p.effectiveStart} → {p.effectiveEnd}
                           </td>
@@ -392,6 +430,85 @@ export const ApplyPromotionsDialog: React.FC<ApplyPromotionsDialogProps> = ({
                     </table>
                   </div>
                 </>
+              )}
+
+              {result.lines.length > 0 && (
+                <div className="border border-border rounded-lg">
+                  <button
+                    type="button"
+                    className="w-full flex items-center gap-1 px-3 py-2 text-xs font-medium text-left hover:bg-muted/50"
+                    onClick={() => setShowLines(!showLines)}
+                  >
+                    {showLines ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+                    {result.simulate ? 'Qualified order lines (preview)' : 'Processed order lines'} ({result.lines.length})
+                  </button>
+                  {showLines && (
+                    <div className="px-3 pb-3 space-y-2">
+                      <div className="flex items-center gap-2">
+                        <Input
+                          placeholder="Filter by promotion, order, customer, product, warehouse or price type"
+                          value={lineFilter}
+                          onChange={(e) => setLineFilter(e.target.value)}
+                          className="h-8 text-xs"
+                        />
+                        <Button variant="outline" size="sm" className="text-xs shrink-0" onClick={exportLinesCsv}>
+                          <Download className="w-3.5 h-3.5 mr-1" /> Lines CSV
+                        </Button>
+                      </div>
+                      <div className="flex flex-wrap gap-2 text-xs">
+                        <span className="px-2 py-0.5 rounded border border-border">{filteredLines.length} line(s)</span>
+                        <span className="px-2 py-0.5 rounded border border-border">{lineTotals.orders} order(s)</span>
+                        <span className="px-2 py-0.5 rounded border border-border">Line value {money(lineTotals.value)}</span>
+                        <span className="px-2 py-0.5 rounded border border-border">Current discount {money(lineTotals.current)}</span>
+                        <span className="px-2 py-0.5 rounded border border-purple-500/30 text-purple-700 dark:text-purple-300">
+                          New discount {money(lineTotals.next)}
+                        </span>
+                      </div>
+                      <div className="max-h-72 overflow-auto border border-border rounded">
+                        <table className="w-full text-xs whitespace-nowrap">
+                          <thead className="bg-muted/50 sticky top-0">
+                            <tr className="text-left">
+                              <th className="px-2 py-1">Promotion</th>
+                              <th className="px-2 py-1">Order</th>
+                              <th className="px-2 py-1 text-right">Line</th>
+                              <th className="px-2 py-1">Customer</th>
+                              <th className="px-2 py-1">Whse</th>
+                              <th className="px-2 py-1">Product</th>
+                              <th className="px-2 py-1">Price Type</th>
+                              <th className="px-2 py-1 text-right">Qty</th>
+                              <th className="px-2 py-1 text-right">Price</th>
+                              <th className="px-2 py-1 text-right">Line Value</th>
+                              <th className="px-2 py-1 text-right">Current Disc.</th>
+                              <th className="px-2 py-1 text-right">New Disc.</th>
+                              <th className="px-2 py-1 text-right">Tax</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {filteredLines.map((l, i) => (
+                              <tr key={`${l.promotionCode}|${l.division}|${l.orderNumber}|${l.orderLineNumber}|${i}`} className="border-t border-border">
+                                <td className="px-2 py-1 font-mono">{l.promotionCode}</td>
+                                <td className="px-2 py-1 font-mono">{l.orderNumber}</td>
+                                <td className="px-2 py-1 text-right">{l.orderLineNumber}</td>
+                                <td className="px-2 py-1 font-mono">{l.customerNumber}</td>
+                                <td className="px-2 py-1">{l.warehouse}</td>
+                                <td className="px-2 py-1 font-mono">{l.partCode}</td>
+                                <td className="px-2 py-1">{l.priceType}</td>
+                                <td className="px-2 py-1 text-right">{qty(l.orderQuantity)} {l.unitSales}</td>
+                                <td className="px-2 py-1 text-right">{money(l.salesPrice)}</td>
+                                <td className="px-2 py-1 text-right">{money(l.lineValue)}</td>
+                                <td className="px-2 py-1 text-right">{money(l.currentDiscount)}</td>
+                                <td className={`px-2 py-1 text-right ${l.newDiscount > 0 ? 'text-purple-700 dark:text-purple-300 font-medium' : 'text-muted-foreground'}`}>
+                                  {money(l.newDiscount)}
+                                </td>
+                                <td className="px-2 py-1 text-right">{money(l.lineTax)}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
+                </div>
               )}
 
               {result.messages.length > 0 && (

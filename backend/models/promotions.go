@@ -71,12 +71,37 @@ type ApplyPromotionsResult struct {
 	Simulate      bool                   `json:"simulate"`
 	Request       ApplyPromotionsRequest `json:"request"`
 	Promotions    []PromotionResultRow   `json:"promotions"`
+	Lines         []PromotionLineRow     `json:"lines"`
 	Messages      []RossMessage          `json:"messages"`
 	Summary       PromotionSummary       `json:"summary"`
 	DurationMs    int64                  `json:"durationMs"`
 	StartedAt     string                 `json:"startedAt"`
 	RawRequest    string                 `json:"rawRequest"`
 	RawResponse   string                 `json:"rawResponse"`
+}
+
+// PromotionLineRow is one TP_APPLY_PROMO_LINES_VT row: a qualified order
+// line and its calculated discount (the Ross preview grid).
+type PromotionLineRow struct {
+	PromotionCode       string  `json:"promotionCode"`
+	Division            string  `json:"division"`
+	OrderNumber         string  `json:"orderNumber"`
+	OrderLineNumber     string  `json:"orderLineNumber"`
+	CustomerNumber      string  `json:"customerNumber"`
+	Warehouse           string  `json:"warehouse"`
+	PartCode            string  `json:"partCode"`
+	PriceType           string  `json:"priceType"`
+	PriceDate           string  `json:"priceDate"`
+	OrderQuantity       float64 `json:"orderQuantity"`
+	UnitSales           string  `json:"unitSales"`
+	PriceQuantity       float64 `json:"priceQuantity"`
+	UnitPrice           string  `json:"unitPrice"`
+	SalesPrice          float64 `json:"salesPrice"`
+	LineValue           float64 `json:"lineValue"`
+	CurrentDiscount     float64 `json:"currentDiscount"`
+	NewDiscount         float64 `json:"newDiscount"`
+	LineDiscountPercent float64 `json:"lineDiscountPercent"`
+	LineTax             float64 `json:"lineTax"`
 }
 
 // PromotionListItem is a TP_PROMOTIONS row for the promotion picker.

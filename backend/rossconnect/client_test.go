@@ -203,3 +203,33 @@ func TestSoapFaultAndPlainTextErrors(t *testing.T) {
 		t.Errorf("missing endpoint: %q", out.Message)
 	}
 }
+
+func TestLineDetails(t *testing.T) {
+	method := `<method name="RS_APPLY_PROMOTIONS"><parameters><parameter><name>ERROR_OCCURRED</name><value>0</value></parameter></parameters><tables>` +
+		`<table name="TP_APPLY_PROMOTIONS_VT"><data><row number="1"><TP_PROMOTION_CODE>TEST2</TP_PROMOTION_CODE><TP_APPLY_STATUS>SIMULATED</TP_APPLY_STATUS>` +
+		`<TP_LINES_QUALIFIED>2</TP_LINES_QUALIFIED></row></data></table>` +
+		`<table name="TP_APPLY_PROMO_LINES_VT"><data>` +
+		`<row number="1"><TP_PROMOTION_CODE>TEST2</TP_PROMOTION_CODE><ORDER_NUMBER>100000001</ORDER_NUMBER><ORDER_LINE_NUMBER>1</ORDER_LINE_NUMBER>` +
+		`<PART_CODE>P1</PART_CODE><PRICE_TYPE>6</PRICE_TYPE><ORDER_QUANTITY>20.000</ORDER_QUANTITY><SALES_PRICE>100.0000</SALES_PRICE>` +
+		`<TP_LINE_VALUE>2000.00</TP_LINE_VALUE><TP_CURRENT_DISCOUNT>0.00</TP_CURRENT_DISCOUNT><LINE_DISCOUNT>34.00</LINE_DISCOUNT></row>` +
+		`<row number="2"><TP_PROMOTION_CODE>TEST2</TP_PROMOTION_CODE><ORDER_NUMBER>100000001</ORDER_NUMBER><ORDER_LINE_NUMBER>2</ORDER_LINE_NUMBER>` +
+		`<LINE_DISCOUNT> </LINE_DISCOUNT></row>` +
+		`</data></table></tables></method>`
+	doc, _ := ExtractResult(wrapResult(method))
+	m, err := ParseMethod(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := &models.ApplyPromotionsResult{}
+	MapApplyPromotions(m, out)
+	if len(out.Lines) != 2 {
+		t.Fatalf("lines = %d", len(out.Lines))
+	}
+	l := out.Lines[0]
+	if l.OrderNumber != "100000001" || l.PriceType != "6" || l.NewDiscount != 34 || l.LineValue != 2000 || l.OrderQuantity != 20 {
+		t.Errorf("line %+v", l)
+	}
+	if out.Lines[1].NewDiscount != 0 {
+		t.Errorf("blank discount should be 0, got %v", out.Lines[1].NewDiscount)
+	}
+}
