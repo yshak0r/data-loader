@@ -6,6 +6,10 @@ export function ActivateLicense(arg1) {
   return window['go']['main']['App']['ActivateLicense'](arg1);
 }
 
+export function ApplyPromotions(arg1, arg2) {
+  return window['go']['main']['App']['ApplyPromotions'](arg1, arg2);
+}
+
 export function AuthenticateOperator(arg1) {
   return window['go']['main']['App']['AuthenticateOperator'](arg1);
 }
@@ -98,6 +102,10 @@ export function GetStagingCounts(arg1) {
   return window['go']['main']['App']['GetStagingCounts'](arg1);
 }
 
+export function ListPromotions(arg1, arg2) {
+  return window['go']['main']['App']['ListPromotions'](arg1, arg2);
+}
+
 export function ListStagingTables() {
   return window['go']['main']['App']['ListStagingTables']();
 }
@@ -148,6 +156,10 @@ export function SetSqlScript(arg1, arg2, arg3, arg4, arg5) {
 
 export function TestDatabaseConnection(arg1) {
   return window['go']['main']['App']['TestDatabaseConnection'](arg1);
+}
+
+export function TestRossConnect(arg1, arg2) {
+  return window['go']['main']['App']['TestRossConnect'](arg1, arg2);
 }
 
 export function ToggleMaximizeWindow() {

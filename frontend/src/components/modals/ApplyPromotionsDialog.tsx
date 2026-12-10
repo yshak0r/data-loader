@@ -1,0 +1,470 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Percent,
+  Play,
+  FlaskConical,
+  RefreshCw,
+  AlertTriangle,
+  CheckCircle2,
+  XCircle,
+  Info,
+  Search,
+  Download,
+  ChevronDown,
+  ChevronRight,
+  Settings,
+} from 'lucide-react';
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogFooter,
+} from '../ui/dialog';
+import { Button } from '../ui/button';
+import { Input } from '../ui/input';
+import { Label } from '../ui/label';
+import {
+  ApplyPromotionsRequest,
+  ApplyPromotionsResult,
+  PromotionListItem,
+  RossConnectConfig,
+} from '../../types/dcloader';
+import {
+  isRossConnectConfigured,
+  promotionResultsToCsv,
+  rossConnectClient,
+} from '../../lib/rossConnectClient';
+import { dbClient } from '../../lib/dbClient';
+
+interface ApplyPromotionsDialogProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  config: RossConnectConfig;
+  companyCode: string;
+  onOpenSettings: () => void;
+  onStart: (req: ApplyPromotionsRequest) => void;
+  onComplete: (result: ApplyPromotionsResult) => void;
+}
+
+const STATUS_STYLES: Record<string, string> = {
+  APPLIED: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30',
+  PARTIAL: 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30',
+  FAILED: 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/30',
+  NOT_ACTIVE: 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/30',
+  SKIPPED: 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/30',
+  NO_RECORD: 'bg-muted text-muted-foreground border-border',
+  SIMULATED: 'bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/30',
+};
+
+const OUTCOME_STYLES: Record<string, { cls: string; icon: React.ReactNode; label: string }> = {
+  info: {
+    cls: 'bg-emerald-500/10 border-emerald-500/30 text-emerald-800 dark:text-emerald-300',
+    icon: <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />,
+    label: 'Completed',
+  },
+  warn: {
+    cls: 'bg-amber-500/10 border-amber-500/30 text-amber-800 dark:text-amber-300',
+    icon: <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />,
+    label: 'Completed with warnings',
+  },
+  fatal: {
+    cls: 'bg-rose-500/10 border-rose-500/30 text-rose-800 dark:text-rose-300',
+    icon: <XCircle className="w-4 h-4 shrink-0 mt-0.5" />,
+    label: 'Ross reported an error',
+  },
+  error: {
+    cls: 'bg-rose-500/10 border-rose-500/30 text-rose-800 dark:text-rose-300',
+    icon: <XCircle className="w-4 h-4 shrink-0 mt-0.5" />,
+    label: 'Call failed',
+  },
+};
+
+export const ApplyPromotionsDialog: React.FC<ApplyPromotionsDialogProps> = ({
+  open,
+  onOpenChange,
+  config,
+  companyCode,
+  onOpenSettings,
+  onStart,
+  onComplete,
+}) => {
+  const [req, setReq] = useState<ApplyPromotionsRequest>({
+    companyCode,
+    programFrom: '',
+    programTo: '',
+    promotionFrom: '',
+    promotionTo: '',
+    simulate: true,
+  });
+  const [running, setRunning] = useState(false);
+  const [result, setResult] = useState<ApplyPromotionsResult | null>(null);
+  const [confirmLive, setConfirmLive] = useState(false);
+  const [showMessages, setShowMessages] = useState(false);
+  const [showRaw, setShowRaw] = useState(false);
+
+  // Picker
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [search, setSearch] = useState('');
+  const [pickerRows, setPickerRows] = useState<PromotionListItem[]>([]);
+  const [pickerLoading, setPickerLoading] = useState(false);
+  const [pickerError, setPickerError] = useState('');
+
+  useEffect(() => {
+    if (open) {
+      setReq((r) => ({ ...r, companyCode: r.companyCode || companyCode }));
+      setConfirmLive(false);
+    }
+  }, [open, companyCode]);
+
+  const configured = isRossConnectConfigured(config);
+  const blankPromoRange = !req.promotionFrom.trim() && !req.promotionTo.trim() && !req.programFrom.trim() && !req.programTo.trim();
+
+  const set = (k: keyof ApplyPromotionsRequest, v: string | boolean) => {
+    setReq((r) => ({ ...r, [k]: typeof v === 'string' ? v.toUpperCase() : v }));
+    setConfirmLive(false);
+  };
+
+  const run = async (simulate: boolean) => {
+    if (!simulate && blankPromoRange && !confirmLive) {
+      setConfirmLive(true);
+      return;
+    }
+    const call = { ...req, companyCode: req.companyCode.trim(), simulate };
+    setReq(call);
+    setRunning(true);
+    setResult(null);
+    setConfirmLive(false);
+    onStart(call);
+    const res = await rossConnectClient.applyPromotions(config, call);
+    setRunning(false);
+    setResult(res);
+    onComplete(res);
+  };
+
+  const loadPicker = async () => {
+    setPickerLoading(true);
+    setPickerError('');
+    try {
+      setPickerRows(await rossConnectClient.listPromotions(req.companyCode.trim(), search.trim()));
+    } catch (err: any) {
+      setPickerError(err?.message || String(err));
+      setPickerRows([]);
+    }
+    setPickerLoading(false);
+  };
+
+  const pick = (p: PromotionListItem) => {
+    setReq((r) => ({
+      ...r,
+      programFrom: p.programId,
+      programTo: p.programId,
+      promotionFrom: p.promotionCode,
+      promotionTo: p.promotionCode,
+    }));
+    setPickerOpen(false);
+    setConfirmLive(false);
+  };
+
+  const exportCsv = async () => {
+    if (!result) return;
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    await dbClient.saveFileDialog(
+      `promotions_${result.simulate ? 'simulate' : 'live'}_${stamp}.csv`,
+      promotionResultsToCsv(result)
+    );
+  };
+
+  const statusCounts = useMemo(
+    () => (result ? Object.entries(result.summary.byStatus).sort((a, b) => b[1] - a[1]) : []),
+    [result]
+  );
+
+  const outcome = result ? OUTCOME_STYLES[result.outcome] ?? OUTCOME_STYLES.error : null;
+
+  return (
+    <Dialog open={open} onOpenChange={(o) => !running && onOpenChange(o)}>
+      <DialogContent className="max-w-4xl bg-card border-border p-6 max-h-[92vh] flex flex-col overflow-hidden">
+        <DialogHeader className="space-y-1">
+          <div className="flex items-center gap-2">
+            <div className="w-9 h-9 rounded-lg bg-purple-500/10 border border-purple-500/30 flex items-center justify-center text-purple-600 dark:text-purple-400">
+              <Percent className="w-5 h-5" />
+            </div>
+            <div className="flex-1">
+              <DialogTitle className="text-base font-bold text-foreground">Apply Promotions</DialogTitle>
+              <DialogDescription className="text-xs text-muted-foreground">
+                Runs <span className="font-mono">RS_APPLY_PROMOTIONS</span> through Ross Connect.
+              </DialogDescription>
+            </div>
+            <Button variant="ghost" size="sm" className="text-xs" onClick={onOpenSettings} disabled={running}>
+              <Settings className="w-3.5 h-3.5 mr-1" /> Connection
+            </Button>
+          </div>
+        </DialogHeader>
+
+        <div className="overflow-y-auto pr-1 space-y-3 my-2">
+          {!configured && (
+            <div className="p-3 rounded-lg border bg-amber-500/10 border-amber-500/30 text-amber-800 dark:text-amber-300 text-xs flex gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              Ross Connect is not configured. Open <b>Connection</b> and fill in host, username and application.
+            </div>
+          )}
+
+          <div className="p-3 rounded-lg border bg-sky-500/5 border-sky-500/20 text-xs text-muted-foreground flex gap-2">
+            <Info className="w-4 h-4 shrink-0 text-sky-500" />
+            <span>
+              Promotions are applied to <b>every open sales order</b> in the company that qualifies for the selected
+              promotions — not only the orders from the last load. Simulate first to see how many lines qualify.
+            </span>
+          </div>
+
+          {/* Selection */}
+          <div className="grid grid-cols-5 gap-3 items-end">
+            <div className="space-y-1">
+              <Label className="text-xs">Company</Label>
+              <Input value={req.companyCode} onChange={(e) => set('companyCode', e.target.value)} className="h-8 text-xs font-mono" disabled={running} />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs">Program From</Label>
+              <Input value={req.programFrom} onChange={(e) => set('programFrom', e.target.value)} className="h-8 text-xs font-mono" disabled={running} />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs">Program To</Label>
+              <Input value={req.programTo} onChange={(e) => set('programTo', e.target.value)} className="h-8 text-xs font-mono" disabled={running} />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs">Promotion From</Label>
+              <Input value={req.promotionFrom} onChange={(e) => set('promotionFrom', e.target.value)} className="h-8 text-xs font-mono" disabled={running} />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs">Promotion To</Label>
+              <Input value={req.promotionTo} onChange={(e) => set('promotionTo', e.target.value)} className="h-8 text-xs font-mono" disabled={running} />
+            </div>
+          </div>
+          <p className="text-[10px] text-muted-foreground">Blank ranges mean "all". Ranges are compared as text, the same as the Ross screen.</p>
+
+          {/* Picker */}
+          <div className="border border-border rounded-lg">
+            <button
+              type="button"
+              className="w-full flex items-center gap-1 px-3 py-2 text-xs font-medium text-left hover:bg-muted/50"
+              onClick={() => {
+                const next = !pickerOpen;
+                setPickerOpen(next);
+                if (next && pickerRows.length === 0) loadPicker();
+              }}
+              disabled={running}
+            >
+              {pickerOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+              Pick a promotion from TP_PROMOTIONS
+            </button>
+            {pickerOpen && (
+              <div className="px-3 pb-3 space-y-2">
+                <div className="flex gap-2">
+                  <Input
+                    placeholder="Search program, code or description"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    onKeyDown={(e) => e.key === 'Enter' && loadPicker()}
+                    className="h-8 text-xs"
+                  />
+                  <Button variant="outline" size="sm" className="text-xs" onClick={loadPicker} disabled={pickerLoading}>
+                    {pickerLoading ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
+                  </Button>
+                </div>
+                {pickerError && <p className="text-xs text-rose-600">{pickerError}</p>}
+                <div className="max-h-48 overflow-y-auto border border-border rounded">
+                  <table className="w-full text-xs">
+                    <thead className="bg-muted/50 sticky top-0">
+                      <tr className="text-left">
+                        <th className="px-2 py-1">Program</th>
+                        <th className="px-2 py-1">Promotion</th>
+                        <th className="px-2 py-1">Description</th>
+                        <th className="px-2 py-1">Status</th>
+                        <th className="px-2 py-1">Effective</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {pickerRows.map((p) => (
+                        <tr
+                          key={`${p.programId}|${p.promotionCode}`}
+                          className="border-t border-border hover:bg-purple-500/10 cursor-pointer"
+                          onClick={() => pick(p)}
+                        >
+                          <td className="px-2 py-1 font-mono">{p.programId}</td>
+                          <td className="px-2 py-1 font-mono">{p.promotionCode}</td>
+                          <td className="px-2 py-1">{p.description}</td>
+                          <td className="px-2 py-1">{p.status}</td>
+                          <td className="px-2 py-1 whitespace-nowrap">
+                            {p.effectiveStart} → {p.effectiveEnd}
+                          </td>
+                        </tr>
+                      ))}
+                      {!pickerLoading && pickerRows.length === 0 && (
+                        <tr>
+                          <td colSpan={5} className="px-2 py-3 text-center text-muted-foreground">
+                            No promotions found.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {confirmLive && (
+            <div className="p-3 rounded-lg border bg-rose-500/10 border-rose-500/30 text-rose-800 dark:text-rose-300 text-xs flex gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              No program or promotion range is set. A live run will apply <b>all</b> promotions to all open orders in
+              company {req.companyCode || '?'}. Click <b>Apply Live</b> again to confirm.
+            </div>
+          )}
+
+          {running && (
+            <div className="p-3 rounded-lg border border-border text-xs flex items-center gap-2 text-muted-foreground">
+              <RefreshCw className="w-4 h-4 animate-spin" />
+              {req.simulate ? 'Simulating' : 'Applying'} promotions… this can take several minutes on large ranges.
+            </div>
+          )}
+
+          {/* Results */}
+          {result && outcome && (
+            <div className="space-y-3">
+              <div className={`p-3 rounded-lg border text-xs flex gap-2 ${outcome.cls}`}>
+                {outcome.icon}
+                <div className="space-y-0.5">
+                  <div className="font-semibold">
+                    {outcome.label} — {result.simulate ? 'Simulation' : 'Live run'}
+                    {result.durationMs > 0 && <span className="font-normal opacity-70"> ({(result.durationMs / 1000).toFixed(1)} s)</span>}
+                  </div>
+                  <div className="whitespace-pre-wrap break-words">{result.message}</div>
+                </div>
+              </div>
+
+              {result.promotions.length > 0 && (
+                <>
+                  <div className="flex flex-wrap gap-2 text-xs">
+                    {statusCounts.map(([s, n]) => (
+                      <span key={s} className={`px-2 py-0.5 rounded border ${STATUS_STYLES[s] ?? STATUS_STYLES.NO_RECORD}`}>
+                        {s}: {n}
+                      </span>
+                    ))}
+                    <span className="px-2 py-0.5 rounded border border-border">
+                      Lines qualified {result.summary.linesQualified} · applied {result.summary.linesApplied} · failed{' '}
+                      {result.summary.linesFailed}
+                    </span>
+                  </div>
+                  <div className="max-h-64 overflow-y-auto border border-border rounded">
+                    <table className="w-full text-xs">
+                      <thead className="bg-muted/50 sticky top-0">
+                        <tr className="text-left">
+                          <th className="px-2 py-1">Program</th>
+                          <th className="px-2 py-1">Promotion</th>
+                          <th className="px-2 py-1">Description</th>
+                          <th className="px-2 py-1">Status</th>
+                          <th className="px-2 py-1 text-right">Qual.</th>
+                          <th className="px-2 py-1 text-right">Appl.</th>
+                          <th className="px-2 py-1 text-right">Fail</th>
+                          <th className="px-2 py-1">Reason</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {result.promotions.map((p, i) => (
+                          <tr key={`${p.programId}|${p.promotionCode}|${i}`} className="border-t border-border">
+                            <td className="px-2 py-1 font-mono">{p.programId}</td>
+                            <td className="px-2 py-1 font-mono">{p.promotionCode}</td>
+                            <td className="px-2 py-1">{p.description}</td>
+                            <td className="px-2 py-1">
+                              <span className={`px-1.5 py-0.5 rounded border ${STATUS_STYLES[p.applyStatus] ?? STATUS_STYLES.NO_RECORD}`}>
+                                {p.applyStatus}
+                              </span>
+                            </td>
+                            <td className="px-2 py-1 text-right">{p.linesQualified}</td>
+                            <td className="px-2 py-1 text-right">{p.linesApplied}</td>
+                            <td className="px-2 py-1 text-right">{p.linesFailed}</td>
+                            <td className="px-2 py-1">{p.applyStatusDesc}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              )}
+
+              {result.messages.length > 0 && (
+                <div className="border border-border rounded-lg">
+                  <button
+                    type="button"
+                    className="w-full flex items-center gap-1 px-3 py-2 text-xs font-medium text-left hover:bg-muted/50"
+                    onClick={() => setShowMessages(!showMessages)}
+                  >
+                    {showMessages ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+                    Ross messages ({result.messages.length})
+                  </button>
+                  {showMessages && (
+                    <ul className="px-3 pb-3 space-y-1 text-xs font-mono">
+                      {result.messages.map((m, i) => (
+                        <li key={i}>
+                          <span className="text-muted-foreground">{m.number || '—'}</span> {m.text}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
+
+              <div className="border border-border rounded-lg">
+                <button
+                  type="button"
+                  className="w-full flex items-center gap-1 px-3 py-2 text-xs font-medium text-left hover:bg-muted/50"
+                  onClick={() => setShowRaw(!showRaw)}
+                >
+                  {showRaw ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+                  Raw SOAP request / response
+                </button>
+                {showRaw && (
+                  <div className="px-3 pb-3 space-y-2">
+                    <pre className="text-[10px] bg-muted/40 p-2 rounded max-h-40 overflow-auto whitespace-pre-wrap break-all">{result.rawRequest || '(none)'}</pre>
+                    <pre className="text-[10px] bg-muted/40 p-2 rounded max-h-40 overflow-auto whitespace-pre-wrap break-all">{result.rawResponse || '(none)'}</pre>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+
+        <DialogFooter className="flex items-center gap-2 pt-2 border-t border-border">
+          {result && result.promotions.length > 0 && (
+            <Button variant="ghost" size="sm" className="text-xs mr-auto" onClick={exportCsv} disabled={running}>
+              <Download className="w-3.5 h-3.5 mr-1" /> Export CSV
+            </Button>
+          )}
+          <Button variant="outline" size="sm" className="text-xs" onClick={() => onOpenChange(false)} disabled={running}>
+            Close
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            className="text-xs"
+            onClick={() => run(true)}
+            disabled={running || !configured || !req.companyCode.trim()}
+          >
+            <FlaskConical className="w-3.5 h-3.5 mr-1" /> {result && !result.simulate ? 'Simulate Again' : 'Simulate'}
+          </Button>
+          <Button
+            size="sm"
+            className="text-xs bg-purple-600 hover:bg-purple-700 text-white"
+            onClick={() => run(false)}
+            disabled={running || !configured || !req.companyCode.trim()}
+          >
+            <Play className="w-3.5 h-3.5 mr-1" />
+            {confirmLive ? 'Confirm Apply Live' : result?.simulate ? 'Run Live With This Selection' : 'Apply Live'}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+};

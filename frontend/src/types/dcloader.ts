@@ -334,3 +334,95 @@ export interface DomainExecutionState {
   ruleBreakdown: RuleBreakdownItem[];
   lastLoaderResult: { loaded: number; failed: number; batchId: string } | null;
 }
+
+// ---------------------------------------------------------------------------
+// Ross Connect: Apply Promotions (RS_APPLY_PROMOTIONS web service)
+// ---------------------------------------------------------------------------
+
+export interface RossConnectConfig {
+  endpointUrl: string;
+  soapAction: string;
+  host: string;
+  port: string;
+  username: string;
+  password: string;
+  application: string;
+  methodNamespace: string;
+  database: string;
+  timeoutSeconds: number;
+}
+
+export interface ApplyPromotionsRequest {
+  companyCode: string;
+  programFrom: string;
+  programTo: string;
+  promotionFrom: string;
+  promotionTo: string;
+  simulate: boolean;
+}
+
+export type PromotionApplyStatus =
+  | 'APPLIED'
+  | 'PARTIAL'
+  | 'FAILED'
+  | 'NO_RECORD'
+  | 'NOT_ACTIVE'
+  | 'SKIPPED'
+  | 'SIMULATED'
+  | string;
+
+export interface PromotionResultRow {
+  companyCode: string;
+  programId: string;
+  promotionCode: string;
+  description: string;
+  promotionStatus: string;
+  applyStatus: PromotionApplyStatus;
+  applyStatusDesc: string;
+  linesQualified: number;
+  linesApplied: number;
+  linesFailed: number;
+}
+
+export interface RossMessage {
+  number: string;
+  text: string;
+  severity: number;
+  sequence: number;
+  sortOrder: number;
+}
+
+export interface PromotionSummary {
+  total: number;
+  byStatus: Record<string, number>;
+  linesQualified: number;
+  linesApplied: number;
+  linesFailed: number;
+}
+
+/** info = clean, warn = some promotions not fully applied, fatal = service could not run, error = call failed */
+export type PromotionOutcome = 'info' | 'warn' | 'fatal' | 'error';
+
+export interface ApplyPromotionsResult {
+  outcome: PromotionOutcome;
+  errorOccurred: string;
+  message: string;
+  simulate: boolean;
+  request: ApplyPromotionsRequest;
+  promotions: PromotionResultRow[];
+  messages: RossMessage[];
+  summary: PromotionSummary;
+  durationMs: number;
+  startedAt: string;
+  rawRequest: string;
+  rawResponse: string;
+}
+
+export interface PromotionListItem {
+  programId: string;
+  promotionCode: string;
+  description: string;
+  status: string;
+  effectiveStart: string;
+  effectiveEnd: string;
+}

@@ -66,6 +66,150 @@ export namespace models {
 		    return a;
 		}
 	}
+	export class ApplyPromotionsRequest {
+	    companyCode: string;
+	    programFrom: string;
+	    programTo: string;
+	    promotionFrom: string;
+	    promotionTo: string;
+	    simulate: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new ApplyPromotionsRequest(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.companyCode = source["companyCode"];
+	        this.programFrom = source["programFrom"];
+	        this.programTo = source["programTo"];
+	        this.promotionFrom = source["promotionFrom"];
+	        this.promotionTo = source["promotionTo"];
+	        this.simulate = source["simulate"];
+	    }
+	}
+	export class PromotionSummary {
+	    total: number;
+	    byStatus: Record<string, number>;
+	    linesQualified: number;
+	    linesApplied: number;
+	    linesFailed: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new PromotionSummary(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.total = source["total"];
+	        this.byStatus = source["byStatus"];
+	        this.linesQualified = source["linesQualified"];
+	        this.linesApplied = source["linesApplied"];
+	        this.linesFailed = source["linesFailed"];
+	    }
+	}
+	export class RossMessage {
+	    number: string;
+	    text: string;
+	    severity: number;
+	    sequence: number;
+	    sortOrder: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new RossMessage(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.number = source["number"];
+	        this.text = source["text"];
+	        this.severity = source["severity"];
+	        this.sequence = source["sequence"];
+	        this.sortOrder = source["sortOrder"];
+	    }
+	}
+	export class PromotionResultRow {
+	    companyCode: string;
+	    programId: string;
+	    promotionCode: string;
+	    description: string;
+	    promotionStatus: string;
+	    applyStatus: string;
+	    applyStatusDesc: string;
+	    linesQualified: number;
+	    linesApplied: number;
+	    linesFailed: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new PromotionResultRow(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.companyCode = source["companyCode"];
+	        this.programId = source["programId"];
+	        this.promotionCode = source["promotionCode"];
+	        this.description = source["description"];
+	        this.promotionStatus = source["promotionStatus"];
+	        this.applyStatus = source["applyStatus"];
+	        this.applyStatusDesc = source["applyStatusDesc"];
+	        this.linesQualified = source["linesQualified"];
+	        this.linesApplied = source["linesApplied"];
+	        this.linesFailed = source["linesFailed"];
+	    }
+	}
+	export class ApplyPromotionsResult {
+	    outcome: string;
+	    errorOccurred: string;
+	    message: string;
+	    simulate: boolean;
+	    request: ApplyPromotionsRequest;
+	    promotions: PromotionResultRow[];
+	    messages: RossMessage[];
+	    summary: PromotionSummary;
+	    durationMs: number;
+	    startedAt: string;
+	    rawRequest: string;
+	    rawResponse: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ApplyPromotionsResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.outcome = source["outcome"];
+	        this.errorOccurred = source["errorOccurred"];
+	        this.message = source["message"];
+	        this.simulate = source["simulate"];
+	        this.request = this.convertValues(source["request"], ApplyPromotionsRequest);
+	        this.promotions = this.convertValues(source["promotions"], PromotionResultRow);
+	        this.messages = this.convertValues(source["messages"], RossMessage);
+	        this.summary = this.convertValues(source["summary"], PromotionSummary);
+	        this.durationMs = source["durationMs"];
+	        this.startedAt = source["startedAt"];
+	        this.rawRequest = source["rawRequest"];
+	        this.rawResponse = source["rawResponse"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class CleanBreakdownItem {
 	    tableName: string;
 	    rowsDeleted: number;
@@ -523,6 +667,61 @@ export namespace models {
 		    return a;
 		}
 	}
+	export class PromotionListItem {
+	    programId: string;
+	    promotionCode: string;
+	    description: string;
+	    status: string;
+	    effectiveStart: string;
+	    effectiveEnd: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new PromotionListItem(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.programId = source["programId"];
+	        this.promotionCode = source["promotionCode"];
+	        this.description = source["description"];
+	        this.status = source["status"];
+	        this.effectiveStart = source["effectiveStart"];
+	        this.effectiveEnd = source["effectiveEnd"];
+	    }
+	}
+	
+	
+	export class RossConnectConfig {
+	    endpointUrl: string;
+	    soapAction: string;
+	    host: string;
+	    port: string;
+	    username: string;
+	    password: string;
+	    application: string;
+	    methodNamespace: string;
+	    database: string;
+	    timeoutSeconds: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new RossConnectConfig(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.endpointUrl = source["endpointUrl"];
+	        this.soapAction = source["soapAction"];
+	        this.host = source["host"];
+	        this.port = source["port"];
+	        this.username = source["username"];
+	        this.password = source["password"];
+	        this.application = source["application"];
+	        this.methodNamespace = source["methodNamespace"];
+	        this.database = source["database"];
+	        this.timeoutSeconds = source["timeoutSeconds"];
+	    }
+	}
+	
 	
 	export class SaveFileResult {
 	    success: boolean;

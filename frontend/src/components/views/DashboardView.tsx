@@ -15,6 +15,8 @@ import {
   AlertTriangle,
   Server,
   Trash2,
+  Percent,
+  Settings,
 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../ui/card';
 import { Button } from '../ui/button';
@@ -38,6 +40,10 @@ interface DashboardViewProps {
   onOpenDbConfig: () => void;
   onOpenCleanDialog?: () => void;
   onOpenClearStagedDialog?: () => void;
+  onOpenApplyPromotions?: () => void;
+  onOpenRossConnectSettings?: () => void;
+  rossConnectConfigured?: boolean;
+  lastPromotionSummary?: string;
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
@@ -56,7 +62,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onOpenDbConfig,
   onOpenCleanDialog,
   onOpenClearStagedDialog,
+  onOpenApplyPromotions,
+  onOpenRossConnectSettings,
+  rossConnectConfigured = false,
+  lastPromotionSummary,
 }) => {
+  const promoStep = domain === 'sales_orders' && !!onOpenApplyPromotions;
+  const stepNo = (n: number) => (promoStep ? n + 1 : n);
   const total = counts.total;
   const validCount = counts.valid;
   const errorCount = counts.error;
@@ -361,11 +373,47 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </Button>
             </div>
 
+            {promoStep && (
+              <div className="flex items-center justify-between p-3 rounded-lg bg-purple-500/5 border border-purple-500/20">
+                <div>
+                  <p className="text-xs font-medium text-foreground flex items-center gap-1.5">
+                    <Percent className="w-3.5 h-3.5 text-purple-500" /> 3. Apply Promotions (Ross Connect)
+                  </p>
+                  <p className="text-[11px] text-muted-foreground">
+                    Simulate or apply TP promotions on open sales orders via <span className="font-mono text-foreground">RS_APPLY_PROMOTIONS</span>.
+                  </p>
+                  {lastPromotionSummary && (
+                    <p className="text-[11px] text-purple-700 dark:text-purple-300 mt-0.5">Last run: {lastPromotionSummary}</p>
+                  )}
+                  {!rossConnectConfigured && (
+                    <p className="text-[11px] text-amber-600 dark:text-amber-400 mt-0.5">Ross Connect is not configured.</p>
+                  )}
+                </div>
+                <div className="flex items-center gap-1 shrink-0 ml-3">
+                  {onOpenRossConnectSettings && (
+                    <Button size="sm" variant="ghost" onClick={onOpenRossConnectSettings} className="text-xs px-2" title="Ross Connect settings">
+                      <Settings className="w-3.5 h-3.5" />
+                    </Button>
+                  )}
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={rossConnectConfigured ? onOpenApplyPromotions : onOpenRossConnectSettings}
+                    disabled={isExecRunning}
+                    className="text-xs"
+                  >
+                    <Percent className="w-3.5 h-3.5 mr-1 text-purple-500" />
+                    {rossConnectConfigured ? 'Apply Promotions' : 'Configure'}
+                  </Button>
+                </div>
+              </div>
+            )}
+
             {onOpenClearStagedDialog && (
               <div className="flex items-center justify-between p-3 rounded-lg bg-secondary/30 border border-border">
                 <div>
                   <p className="text-xs font-medium text-foreground flex items-center gap-1.5">
-                    <Trash2 className="w-3.5 h-3.5 text-rose-500" /> 3. Clear Staged Data
+                    <Trash2 className="w-3.5 h-3.5 text-rose-500" /> {stepNo(3)}. Clear Staged Data
                   </p>
                   <p className="text-[11px] text-muted-foreground">
                     Discard current staged batch by truncating table <span className="font-mono text-foreground">[FIN].[KAS_DC_LOADS]</span> without uploading a new CSV.
@@ -388,7 +436,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <div className="flex items-center justify-between p-3 rounded-lg bg-destructive/5 border border-destructive/20">
                 <div>
                   <p className="text-xs font-medium text-rose-300 flex items-center gap-1.5">
-                    <Trash2 className="w-3.5 h-3.5 text-rose-400" /> 4. Clean Target Inventory Tables
+                    <Trash2 className="w-3.5 h-3.5 text-rose-400" /> {stepNo(4)}. Clean Target Inventory Tables
                   </p>
                   <p className="text-[11px] text-muted-foreground">
                     Transactional clean of 10 tables scoped by staged warehouses in <span className="font-mono text-foreground">KAS_DC_LOADS</span>.

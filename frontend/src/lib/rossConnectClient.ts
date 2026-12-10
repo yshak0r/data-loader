@@ -1,0 +1,146 @@
+import * as App from '@/../wailsjs/go/main/App';
+import { models } from '@/../wailsjs/go/models';
+import {
+  ApplyPromotionsRequest,
+  ApplyPromotionsResult,
+  PromotionListItem,
+  RossConnectConfig,
+} from '@/types/dcloader';
+
+const STORAGE_KEY = 'dc_loader_ross_connect_config';
+
+export const DEFAULT_ROSS_CONNECT_CONFIG: RossConnectConfig = {
+  endpointUrl: 'http://localhost/IAF/ConnectWebSite_100/ConnectService.asmx',
+  soapAction: 'http://rossinc.com/webservices/ExecuteXML',
+  host: '',
+  port: '',
+  username: '',
+  password: '',
+  application: '',
+  methodNamespace: 'http://www.rossinc.com/DataCollection_Suite.xsd',
+  database: 'DEFAULT',
+  timeoutSeconds: 600,
+};
+
+/** Settings are kept in localStorage, like the SQL connection profiles. */
+export function loadRossConnectConfig(): RossConnectConfig {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) return { ...DEFAULT_ROSS_CONNECT_CONFIG, ...JSON.parse(raw) };
+  } catch (_) {}
+  return { ...DEFAULT_ROSS_CONNECT_CONFIG };
+}
+
+export function saveRossConnectConfig(cfg: RossConnectConfig): void {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(cfg));
+  } catch (err) {
+    console.error('Failed to save Ross Connect settings:', err);
+  }
+}
+
+/** Minimum needed to make a call. */
+export function isRossConnectConfigured(cfg: RossConnectConfig): boolean {
+  return Boolean(cfg.endpointUrl.trim() && cfg.host.trim() && cfg.username.trim() && cfg.application.trim());
+}
+
+function errorResult(req: ApplyPromotionsRequest, message: string): ApplyPromotionsResult {
+  return {
+    outcome: 'error',
+    errorOccurred: '',
+    message,
+    simulate: req.simulate,
+    request: req,
+    promotions: [],
+    messages: [],
+    summary: { total: 0, byStatus: {}, linesQualified: 0, linesApplied: 0, linesFailed: 0 },
+    durationMs: 0,
+    startedAt: new Date().toISOString(),
+    rawRequest: '',
+    rawResponse: '',
+  };
+}
+
+function normalise(res: models.ApplyPromotionsResult): ApplyPromotionsResult {
+  const r = res as unknown as ApplyPromotionsResult;
+  return {
+    ...r,
+    promotions: r.promotions ?? [],
+    messages: r.messages ?? [],
+    summary: {
+      ...r.summary,
+      byStatus: r.summary?.byStatus ?? {},
+    },
+  };
+}
+
+export const rossConnectClient = {
+  async applyPromotions(cfg: RossConnectConfig, req: ApplyPromotionsRequest): Promise<ApplyPromotionsResult> {
+    try {
+      const res = await App.ApplyPromotions(
+        models.RossConnectConfig.createFrom(cfg),
+        models.ApplyPromotionsRequest.createFrom(req)
+      );
+      return normalise(res);
+    } catch (err: any) {
+      return errorResult(req, err?.message || String(err));
+    }
+  },
+
+  async testConnection(cfg: RossConnectConfig, companyCode: string): Promise<ApplyPromotionsResult> {
+    const req: ApplyPromotionsRequest = {
+      companyCode,
+      programFrom: '',
+      programTo: '',
+      promotionFrom: '~TEST~',
+      promotionTo: '~TEST~',
+      simulate: true,
+    };
+    try {
+      const res = await App.TestRossConnect(models.RossConnectConfig.createFrom(cfg), companyCode);
+      return normalise(res);
+    } catch (err: any) {
+      return errorResult(req, err?.message || String(err));
+    }
+  },
+
+  async listPromotions(companyCode: string, search: string): Promise<PromotionListItem[]> {
+    const res = await App.ListPromotions(companyCode, search);
+    return (res ?? []) as PromotionListItem[];
+  },
+};
+
+/** CSV export of the per-promotion results. */
+export function promotionResultsToCsv(result: ApplyPromotionsResult): string {
+  const esc = (v: unknown) => {
+    const s = String(v ?? '');
+    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const header = [
+    'Program',
+    'Promotion',
+    'Description',
+    'Was Active',
+    'Status',
+    'Qualified',
+    'Applied',
+    'Failed',
+    'Reason',
+  ];
+  const lines = result.promotions.map((p) =>
+    [
+      p.programId,
+      p.promotionCode,
+      p.description,
+      p.promotionStatus,
+      p.applyStatus,
+      p.linesQualified,
+      p.linesApplied,
+      p.linesFailed,
+      p.applyStatusDesc,
+    ]
+      .map(esc)
+      .join(',')
+  );
+  return [header.join(','), ...lines].join('\n');
+}

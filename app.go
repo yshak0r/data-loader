@@ -12,6 +12,7 @@ import (
 	"dc-loader-wails/backend/database"
 	"dc-loader-wails/backend/license"
 	"dc-loader-wails/backend/models"
+	"dc-loader-wails/backend/rossconnect"
 	"dc-loader-wails/backend/scripts"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
@@ -303,6 +304,48 @@ func (a *App) ExecuteLoader(domain string) (*models.LoaderResult, error) {
 	// Notify frontend so counts refresh immediately regardless of which view is active
 	runtime.EventsEmit(a.ctx, "dcload:countsUpdated", map[string]string{"domain": domain, "op": "loader"})
 	return res, err
+}
+
+// ---------------------------------------------------------------------------
+// Ross Connect: Apply Promotions (RS_APPLY_PROMOTIONS web service)
+// ---------------------------------------------------------------------------
+
+// ApplyPromotions calls the RS_APPLY_PROMOTIONS web service. It shares the
+// sales_orders execution lock so it cannot overlap a dry run or loader run.
+func (a *App) ApplyPromotions(cfg models.RossConnectConfig, req models.ApplyPromotionsRequest) *models.ApplyPromotionsResult {
+	if !a.acquireExecLock("sales_orders") {
+		return &models.ApplyPromotionsResult{
+			Outcome:    "error",
+			Message:    "An execution is already running for sales orders. Please wait for it to complete.",
+			Simulate:   req.Simulate,
+			Request:    req,
+			Promotions: []models.PromotionResultRow{},
+			Messages:   []models.RossMessage{},
+			Summary:    models.PromotionSummary{ByStatus: map[string]int{}},
+		}
+	}
+	defer a.releaseExecLock("sales_orders")
+	return rossconnect.ApplyPromotions(a.ctx, cfg, req)
+}
+
+// TestRossConnect checks endpoint, credentials and service access with a
+// simulate call on a promotion range that matches nothing. A reachable,
+// authorised service answers with INFO and no promotions.
+func (a *App) TestRossConnect(cfg models.RossConnectConfig, companyCode string) *models.ApplyPromotionsResult {
+	if cfg.TimeoutSeconds <= 0 || cfg.TimeoutSeconds > 60 {
+		cfg.TimeoutSeconds = 60
+	}
+	return rossconnect.ApplyPromotions(a.ctx, cfg, models.ApplyPromotionsRequest{
+		CompanyCode:   companyCode,
+		PromotionFrom: "~TEST~",
+		PromotionTo:   "~TEST~",
+		Simulate:      true,
+	})
+}
+
+// ListPromotions returns TP_PROMOTIONS rows for the promotion picker.
+func (a *App) ListPromotions(companyCode string, search string) ([]models.PromotionListItem, error) {
+	return a.dbManager.ListPromotions(a.ctx, companyCode, search, 500)
 }
 
 func (a *App) QueryGrid(params models.GridQueryParams) (*models.GridQueryResult, error) {

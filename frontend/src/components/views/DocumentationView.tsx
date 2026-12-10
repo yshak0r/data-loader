@@ -713,6 +713,15 @@ export const DocumentationView: React.FC = () => {
                         <strong className="text-foreground block">Pricing & Quantity Validation:</strong>
                         <span>Checks unit prices, requested ship dates, and ordered quantities with automated line numbering.</span>
                       </div>
+                      <div>
+                        <strong className="text-foreground block">Apply Promotions (Ross Connect):</strong>
+                        <span>
+                          Dashboard step 3 calls the <span className="font-mono">RS_APPLY_PROMOTIONS</span> web service over SOAP. Configure the
+                          endpoint and credentials with the gear button, choose a program/promotion range (or pick one from TP_PROMOTIONS),
+                          Simulate to see qualifying lines, then Apply Live. It applies to all open orders in the company, not only the last
+                          load. Results are written to the Sales Orders execution log and can be exported to CSV.
+                        </span>
+                      </div>
                     </div>
                   </div>
                 </CardContent>

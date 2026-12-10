@@ -1,0 +1,61 @@
+<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+   <soap:Body>
+      <ExecuteXMLResponse xmlns="http://rossinc.com/webservices/">
+         <ExecuteXMLResult><![CDATA[<method name="RS_APPLY_PROMOTIONS"><database>_CONNECTSERVICE</database>
+<parameters><parameter>
+<name>ERROR_OCCURRED</name>
+<value>0</value>
+</parameter>
+<parameter>
+<name>XML_TAGS</name>
+<value>1</value>
+</parameter>
+<parameter>
+<name>ROW_SELECT_COUNT</name>
+<value>0</value>
+</parameter>
+</parameters><tables><table name="TP_APPLY_PROMOTIONS_VT">
+<data>
+<row number="1">
+<COMPANY_CODE>2</COMPANY_CODE>
+<TP_PROGRAM_ID>UNSELLALLO</TP_PROGRAM_ID>
+<TP_PROMOTION_CODE>350782922</TP_PROMOTION_CODE>
+<DESCRIPTION>WM0.80 Dept92 Seq2</DESCRIPTION>
+<TP_PROMOTION_STATUS>1</TP_PROMOTION_STATUS>
+<TP_APPLY_STATUS>SIMULATED</TP_APPLY_STATUS>
+<TP_APPLY_STATUS_DESC>Simulation only: 9 order line(s) qualify. Nothing updated.</TP_APPLY_STATUS_DESC>
+<TP_LINES_QUALIFIED>9</TP_LINES_QUALIFIED>
+<TP_LINES_APPLIED>0</TP_LINES_APPLIED>
+<TP_LINES_FAILED>0</TP_LINES_FAILED>
+</row>
+</data>
+</table>
+<table name="RS_SYS_MESSAGES">
+<data>
+<row number="1">
+<RS_MESSAGE_NUMBER><![CDATA[ ]]]]><![CDATA[></RS_MESSAGE_NUMBER>
+<RS_MESSAGE_SEVERITY>0</RS_MESSAGE_SEVERITY>
+<RS_MESSAGE_TEXT>Processing promotion 350782922</RS_MESSAGE_TEXT>
+<RS_SEQUENCE>1</RS_SEQUENCE>
+<RS_SORT_ORDER>1</RS_SORT_ORDER>
+</row>
+<row number="2">
+<RS_MESSAGE_NUMBER><![CDATA[ ]]]]><![CDATA[></RS_MESSAGE_NUMBER>
+<RS_MESSAGE_SEVERITY>0</RS_MESSAGE_SEVERITY>
+<RS_MESSAGE_TEXT>350782922: SIMULATED - Simulation only: 9 order line(s) qualify. Nothing updated.</RS_MESSAGE_TEXT>
+<RS_SEQUENCE>2</RS_SEQUENCE>
+<RS_SORT_ORDER>2</RS_SORT_ORDER>
+</row>
+<row number="3">
+<RS_MESSAGE_NUMBER>P_02761</RS_MESSAGE_NUMBER>
+<RS_MESSAGE_SEVERITY>0</RS_MESSAGE_SEVERITY>
+<RS_MESSAGE_TEXT>Completed successfully</RS_MESSAGE_TEXT>
+<RS_SEQUENCE>7</RS_SEQUENCE>
+<RS_SORT_ORDER>3</RS_SORT_ORDER>
+</row>
+</data>
+</table>
+</tables></method>]]></ExecuteXMLResult>
+      </ExecuteXMLResponse>
+   </soap:Body>
+</soap:Envelope>

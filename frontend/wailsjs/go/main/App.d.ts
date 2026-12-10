@@ -5,6 +5,8 @@ import {scripts} from '../models';
 
 export function ActivateLicense(arg1:string):Promise<models.ActivateResult>;
 
+export function ApplyPromotions(arg1:models.RossConnectConfig,arg2:models.ApplyPromotionsRequest):Promise<models.ApplyPromotionsResult>;
+
 export function AuthenticateOperator(arg1:string):Promise<models.OperatorLoginResult>;
 
 export function CleanInventoryTables():Promise<models.CleanTableResult>;
@@ -51,6 +53,8 @@ export function GetMachineFingerprint():Promise<string>;
 
 export function GetStagingCounts(arg1:string):Promise<models.GridCounts>;
 
+export function ListPromotions(arg1:string,arg2:string):Promise<Array<models.PromotionListItem>>;
+
 export function ListStagingTables():Promise<Array<models.StagingTableInfo>>;
 
 export function LockOperatorSession():Promise<models.LicenseStatus>;
@@ -76,6 +80,8 @@ export function SaveFileDialog(arg1:string,arg2:string):Promise<models.SaveFileR
 export function SetSqlScript(arg1:string,arg2:scripts.ScriptSlot,arg3:string,arg4:string,arg5:string):Promise<scripts.ScriptSlotInfo>;
 
 export function TestDatabaseConnection(arg1:models.DatabaseConfig):Promise<models.ConnectionResult>;
+
+export function TestRossConnect(arg1:models.RossConnectConfig,arg2:string):Promise<models.ApplyPromotionsResult>;
 
 export function ToggleMaximizeWindow():Promise<void>;
 

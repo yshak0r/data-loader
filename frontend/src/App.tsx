@@ -10,6 +10,8 @@ import { SqlScriptsView } from '@/components/views/SqlScriptsView';
 import { ConnectionDialog } from '@/components/modals/ConnectionDialog';
 import { CleanDatabaseDialog } from '@/components/modals/CleanDatabaseDialog';
 import { ClearStagedDataDialog } from '@/components/modals/ClearStagedDataDialog';
+import { ApplyPromotionsDialog } from '@/components/modals/ApplyPromotionsDialog';
+import { RossConnectSettingsDialog } from '@/components/modals/RossConnectSettingsDialog';
 import { CustomTableDialog } from '@/components/modals/CustomTableDialog';
 import { ActivationModal } from '@/components/modals/ActivationModal';
 import { OperatorLoginModal } from '@/components/modals/OperatorLoginModal';
@@ -23,7 +25,11 @@ import {
   ExecutionLogEntry,
   SqlScriptSlot,
   SqlScriptInfo,
+  RossConnectConfig,
+  ApplyPromotionsRequest,
+  ApplyPromotionsResult,
 } from '@/types/dcloader';
+import { loadRossConnectConfig, saveRossConnectConfig, isRossConnectConfigured } from '@/lib/rossConnectClient';
 import { LicenseStatus } from '@/types/security';
 import { dbClient } from '@/lib/dbClient';
 import { EventsOn, EventsOff } from '@/../wailsjs/runtime/runtime';
@@ -80,6 +86,10 @@ export const App: React.FC = () => {
   const [isDbConfigOpen, setIsDbConfigOpen] = useState(false);
   const [isCleanDialogOpen, setIsCleanDialogOpen] = useState(false);
   const [isClearStagedDialogOpen, setIsClearStagedDialogOpen] = useState(false);
+  const [rossConnectConfig, setRossConnectConfig] = useState<RossConnectConfig>(() => loadRossConnectConfig());
+  const [isApplyPromotionsOpen, setIsApplyPromotionsOpen] = useState(false);
+  const [isRossConnectSettingsOpen, setIsRossConnectSettingsOpen] = useState(false);
+  const [lastPromotionSummary, setLastPromotionSummary] = useState<string>('');
   const [isCustomTableDialogOpen, setIsCustomTableDialogOpen] = useState(false);
   const [isActivationOpen, setIsActivationOpen] = useState(false);
   const [isOperatorLoginOpen, setIsOperatorLoginOpen] = useState(false);
@@ -423,6 +433,41 @@ export const App: React.FC = () => {
       }));
     },
     [updateExecutionState]
+  );
+
+  const handlePromotionsStart = useCallback(
+    (req: ApplyPromotionsRequest) => {
+      const range = (a: string, b: string) => (a || b ? `${a || '*'}..${b || '*'}` : 'all');
+      addExecutionLog(
+        'sales_orders',
+        'info',
+        `[Promotions] ${req.simulate ? 'Simulate' : 'LIVE apply'} started - company ${req.companyCode}, program ${range(
+          req.programFrom,
+          req.programTo
+        )}, promotion ${range(req.promotionFrom, req.promotionTo)}`
+      );
+    },
+    [addExecutionLog]
+  );
+
+  const handlePromotionsComplete = useCallback(
+    (res: ApplyPromotionsResult) => {
+      const level: ExecutionLogEntry['level'] =
+        res.outcome === 'info' ? 'success' : res.outcome === 'warn' ? 'warn' : 'error';
+      res.promotions.forEach((p) => {
+        addExecutionLog(
+          'sales_orders',
+          p.linesFailed > 0 || ['FAILED', 'NOT_ACTIVE', 'SKIPPED'].includes(p.applyStatus) ? 'warn' : 'info',
+          `[Promotions] ${p.programId}/${p.promotionCode} ${p.applyStatus} - qualified ${p.linesQualified}, applied ${p.linesApplied}, failed ${p.linesFailed}${p.applyStatusDesc ? ` (${p.applyStatusDesc})` : ''}`
+        );
+      });
+      addExecutionLog('sales_orders', level, `[Promotions] ${res.message} (${(res.durationMs / 1000).toFixed(1)} s)`);
+      const when = new Date().toLocaleTimeString();
+      setLastPromotionSummary(
+        `${res.simulate ? 'Simulate' : 'Live'} at ${when} - ${res.outcome.toUpperCase()}, ${res.summary.total} promotion(s), ${res.summary.linesQualified} line(s) qualified, ${res.summary.linesApplied} applied`
+      );
+    },
+    [addExecutionLog]
   );
 
   const handleSetExecutionMode = useCallback(
@@ -847,6 +892,10 @@ export const App: React.FC = () => {
               onOpenDbConfig={() => setIsDbConfigOpen(true)}
               onOpenCleanDialog={() => setIsCleanDialogOpen(true)}
               onOpenClearStagedDialog={() => setIsClearStagedDialogOpen(true)}
+              onOpenApplyPromotions={() => setIsApplyPromotionsOpen(true)}
+              onOpenRossConnectSettings={() => setIsRossConnectSettingsOpen(true)}
+              rossConnectConfigured={isRossConnectConfigured(rossConnectConfig)}
+              lastPromotionSummary={lastPromotionSummary}
             />
           )}
 
@@ -995,6 +1044,27 @@ export const App: React.FC = () => {
             ? 'Sales order tables cleaned successfully.'
             : 'Inventory tables cleaned successfully.';
           setLastStagedInfo(msg);
+        }}
+      />
+
+      {/* Ross Connect / Promotions Modals */}
+      <ApplyPromotionsDialog
+        open={isApplyPromotionsOpen}
+        onOpenChange={setIsApplyPromotionsOpen}
+        config={rossConnectConfig}
+        companyCode={dbConfig.companyCode}
+        onOpenSettings={() => setIsRossConnectSettingsOpen(true)}
+        onStart={handlePromotionsStart}
+        onComplete={handlePromotionsComplete}
+      />
+      <RossConnectSettingsDialog
+        open={isRossConnectSettingsOpen}
+        onOpenChange={setIsRossConnectSettingsOpen}
+        config={rossConnectConfig}
+        companyCode={dbConfig.companyCode}
+        onSave={(cfg) => {
+          setRossConnectConfig(cfg);
+          saveRossConnectConfig(cfg);
         }}
       />
 
