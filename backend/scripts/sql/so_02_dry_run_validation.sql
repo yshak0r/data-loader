@@ -16,10 +16,11 @@
 --     packaging unit (type P); IC_UNIT_CAPACITY (inventory unit) must be filled and differ from it (Rule 14i-14l)
 --   * sales/price UOM checks
 --   * QUANTITY  / price / freight / date sanity
---   * shipping fields (Rule 15): SYS_SHIPPING_DATE not after the delivery date (nor before the order
---     date), SOP_SHIPPING_TERMS_CODE defined in CUSTOMER_ADDRESSES, TP_PRICING_CODE /
---     SOP_SHIPPING_TERMS_CODE not longer than the target columns
---   * duplicate staging lines
+--   * shipping fields (Rule 15): SYS_SHIPPING_DATE not after the delivery date,
+--     SOP_SHIPPING_TERMS_CODE must exist in SOP_SHIPPING_TERMS (it does NOT have to be defined on the
+--     customer / customer address), TP_PRICING_CODE / SOP_SHIPPING_TERMS_CODE not longer than the target columns
+--     NOT checked (by request): shipping date before order date (15b); the same part on several lines,
+--     including identical lines (Rule 11 disabled)
 --   * order groups that already contain processed rows
 --   * company exists and has an SO numbering row (SOP_TRANSACTION_TYPES)
 --   * order-level result: if any line of an order group fails, every line of
@@ -46,8 +47,6 @@ DECLARE @MSG_MAX INT = (SELECT ISNULL(
 IF @MSG_MAX < 1 SET @MSG_MAX = 4000;
 
 -- ---- Rule 15 (shipping fields) settings
-DECLARE @SHIP_TERMS_MATCH_ADDRESS BIT = 1;  -- 1 = a staging SOP_SHIPPING_TERMS_CODE must be the code defined on the order's
-                                            --     DELIVERY address (CUSTOMER_ADDRESSES); 0 = defined on ANY address of the customer
 -- widest value the loader can store (smallest of header / line column); NULL = unknown, length check skipped
 DECLARE @SST_MAX INT = (SELECT MIN(T.L) FROM (VALUES
     (CAST(COLUMNPROPERTY(OBJECT_ID('FIN.SALES_ORDER_HEADERS'), 'SOP_SHIPPING_TERMS_CODE', 'charmaxlen') AS INT)),
@@ -112,12 +111,6 @@ END
 ),
 K0 AS (
     SELECT B.*,
-           COUNT(*) OVER (
-               PARTITION BY B.COMPANY_CODE, B.DIVISION, B.CUSTOMER_NUMBER,
-                            B.DELIVERY_ADDRESS_CODE, B.CUSTOMER_REFERENCE,
-                            B.ORDER_DATE, B.SYS_DELIVERY_DATE, B.WAREHOUSE,
-                            B.PART_CODE, B.QUANTITY , B.SALES_PRICE, B.FREIGHT
-           ) AS DupCnt,
            -- UNSUPPORTED / unknown parts are reported on their own row (R5a / R7a);
            -- they must not make the good lines look like a "mixed" order
            MIN(CASE WHEN B.SCENARIO <> 'UNSUPPORTED' THEN B.SCENARIO END) OVER (PARTITION BY B.GROUP_KEY) AS GrpScenarioMin,
@@ -151,7 +144,7 @@ SELECT
         X.R12_msg,
         X.R14a_msg, X.R14b_msg, X.R14c_msg, X.R14d_msg, X.R14e_msg, X.R14f_msg, X.R14g_msg, X.R14h_msg, X.R14i_msg, X.R14j_msg,
         X.R14k_msg, X.R14l_msg,
-        X.R15a_msg, X.R15b_msg, X.R15c_msg, X.R15d_msg, X.R15e_msg
+        X.R15c_msg, X.R15d_msg, X.R15e_msg
     ), 1, 2, ''), '') AS MSG,
     -- one flag per rule, so the summary does not depend on message text
     CASE WHEN CONCAT(X.R1a_msg, X.R1b_msg, X.R1c_msg, X.R1d_msg, X.R1e_msg, X.R1f_msg,
@@ -169,7 +162,7 @@ SELECT
     CASE WHEN X.R11_msg <> '' THEN 1 ELSE 0 END AS F11,
     CASE WHEN X.R12_msg <> '' THEN 1 ELSE 0 END AS F12,
     CASE WHEN CONCAT(X.R14a_msg, X.R14b_msg, X.R14c_msg, X.R14d_msg, X.R14e_msg, X.R14f_msg, X.R14g_msg, X.R14h_msg, X.R14i_msg, X.R14j_msg, X.R14k_msg, X.R14l_msg) <> '' THEN 1 ELSE 0 END AS F14,
-    CASE WHEN CONCAT(X.R15a_msg, X.R15b_msg, X.R15c_msg, X.R15d_msg, X.R15e_msg) <> '' THEN 1 ELSE 0 END AS F15,
+    CASE WHEN CONCAT(X.R15c_msg, X.R15d_msg, X.R15e_msg) <> '' THEN 1 ELSE 0 END AS F15,
     CAST(0 AS INT) AS F13
 INTO #R
 FROM K0 K
@@ -468,11 +461,8 @@ CROSS APPLY (SELECT
           AND K.SYS_DELIVERY_DATE < K.ORDER_DATE
          THEN '; SYS_DELIVERY_DATE cannot be before ORDER_DATE' ELSE '' END AS R10_msg,
 
-    -- ---- RULE 11: duplicate staging line
-    CASE WHEN K.DupCnt > 1
-         THEN CONCAT('; Duplicate staging line: ', K.DupCnt,
-                     ' rows share the same customer, reference, address, dates, warehouse, part, QUANTITY , price and freight')
-         ELSE '' END AS R11_msg,
+    -- ---- RULE 11: duplicate staging line - DISABLED: the same part (even identical lines) may appear on several lines
+    '' AS R11_msg,
 
     -- ---- RULE 12: already-processed order group
     CASE WHEN ISNULL(P.ProcCnt, 0) > 0
@@ -580,33 +570,14 @@ CROSS APPLY (SELECT
          ELSE '' END AS R14l_msg,
 
     -- ---- RULE 15: shipping fields (SYS_SHIPPING_DATE, SOP_SHIPPING_TERMS_CODE, TP_PRICING_CODE)
-    -- 15a: shipping date cannot be after the delivery date (compared as dates, time of day ignored)
-    CASE WHEN K.SYS_SHIPPING_DATE IS NOT NULL
-          AND K.SYS_DELIVERY_DATE IS NOT NULL
-          AND CAST(K.SYS_SHIPPING_DATE AS DATE) > CAST(K.SYS_DELIVERY_DATE AS DATE)
-         THEN '; SYS_SHIPPING_DATE cannot be after SYS_DELIVERY_DATE' ELSE '' END AS R15a_msg,
-    -- 15b: shipping date cannot be before the order date
-    CASE WHEN K.SYS_SHIPPING_DATE IS NOT NULL
-          AND K.ORDER_DATE IS NOT NULL
-          AND CAST(K.SYS_SHIPPING_DATE AS DATE) < CAST(K.ORDER_DATE AS DATE)
-         THEN '; SYS_SHIPPING_DATE cannot be before ORDER_DATE' ELSE '' END AS R15b_msg,
-    -- 15c: a staging shipping terms code must exist on the customer's address(es). Blank is fine:
-    --      the loader then takes the code from CUSTOMER_ADDRESSES, then CUSTOMERS.
+    -- 15c: a staging shipping terms code must be a valid code in SOP_SHIPPING_TERMS. It does NOT have to be
+    --      defined on the customer or the customer address. Blank is fine: the loader then takes the code from
+    --      CUSTOMER_ADDRESSES, then CUSTOMERS.
     CASE WHEN NULLIF(LTRIM(RTRIM(K.SOP_SHIPPING_TERMS_CODE)), '') IS NOT NULL
-          AND C.CUSTOMER_NUMBER IS NOT NULL
-          AND ( (@SHIP_TERMS_MATCH_ADDRESS = 1
-                 AND CA.ADDRESS_CODE IS NOT NULL      -- a missing delivery address is reported by Rule 4
-                 AND ISNULL(LTRIM(RTRIM(CA.SOP_SHIPPING_TERMS_CODE)), '') <> LTRIM(RTRIM(K.SOP_SHIPPING_TERMS_CODE)))
-             OR (@SHIP_TERMS_MATCH_ADDRESS = 0
-                 AND NOT EXISTS (SELECT 1 FROM FIN.CUSTOMER_ADDRESSES A
-                                 WHERE A.COMPANY_CODE    = K.COMPANY_CODE
-                                   AND A.DIVISION        = K.DIVISION
-                                   AND A.CUSTOMER_NUMBER = K.CUSTOMER_NUMBER
-                                   AND LTRIM(RTRIM(A.SOP_SHIPPING_TERMS_CODE)) = LTRIM(RTRIM(K.SOP_SHIPPING_TERMS_CODE)))) )
+          AND NOT EXISTS (SELECT 1 FROM FIN.SOP_SHIPPING_TERMS ST
+                          WHERE LTRIM(RTRIM(ST.SOP_SHIPPING_TERMS_CODE)) = LTRIM(RTRIM(K.SOP_SHIPPING_TERMS_CODE)))
          THEN CONCAT('; SOP_SHIPPING_TERMS_CODE ', K.SOP_SHIPPING_TERMS_CODE,
-                     ' is not defined in CUSTOMER_ADDRESSES for customer ', K.CUSTOMER_NUMBER,
-                     CASE WHEN @SHIP_TERMS_MATCH_ADDRESS = 1
-                          THEN CONCAT(' / delivery address ', K.DELIVERY_ADDRESS_CODE) ELSE '' END)
+                     ' does not exist in SOP_SHIPPING_TERMS')
          ELSE '' END AS R15c_msg,
     -- 15d / 15e: values longer than the target column would fail the load with a truncation error
     CASE WHEN @SST_MAX IS NOT NULL
@@ -899,11 +870,11 @@ CROSS APPLY (VALUES
     (8,  'Rule 8 - Sales and price UOM valid',                       C.r8),
     (9,  'Rule 9 - QUANTITY /price/freight valid',                    C.r9),
     (10, 'Rule 10 - Delivery date not before order date',            C.r10),
-    (11, 'Rule 11 - Duplicate staging line',                         C.r11),
+    (11, 'Rule 11 - Duplicate staging line (disabled)',              C.r11),
     (12, 'Rule 12 - Order group already processed',                  C.r12),
     (13, 'Rule 13 - Clean line in an order group with a failed line', C.r13),
     (14, 'Rule 14 - Potent / packaged: unit + conversion derivable',  C.r14),
-    (15, 'Rule 15 - Shipping date / terms code / pricing code',      C.r15),
+    (15, 'Rule 15 - Ship date vs delivery / terms code / pricing code', C.r15),
     (16, 'Total rows with errors',                                   C.total_err),
     (17, 'Total rows validated (passed)',   (SELECT COUNT(*) FROM FIN.KAS_SO_LOADS WHERE STATUS_FLAG = 'V')),
     (18, 'Total rows already processed',    (SELECT COUNT(*) FROM FIN.KAS_SO_LOADS WHERE STATUS_FLAG = 'P'))
