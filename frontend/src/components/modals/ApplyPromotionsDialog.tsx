@@ -244,6 +244,7 @@ export const ApplyPromotionsDialog: React.FC<ApplyPromotionsDialogProps> = ({
     setCancelling(true);
     try {
       await rossConnectClient.cancelPromotionJob(job.jobId);
+      setJobError('');
     } catch (err: any) {
       setJobError(err?.message || String(err));
       setCancelling(false);
@@ -254,9 +255,20 @@ export const ApplyPromotionsDialog: React.FC<ApplyPromotionsDialogProps> = ({
     if (!job) return;
     try {
       await rossConnectClient.abandonPromotionJob(job.jobId);
+      setJobError('');
+      poll(); // picks up ABANDONED and closes the run
     } catch (err: any) {
       setJobError(err?.message || String(err));
     }
+  };
+
+  // Stop following the job in this dialog (the server row is unchanged).
+  const detachJob = () => {
+    stopPolling();
+    setRunning(false);
+    setCancelling(false);
+    setJob(null);
+    setResult(null);
   };
 
   const configured = isRossConnectConfigured(config);
@@ -766,12 +778,17 @@ export const ApplyPromotionsDialog: React.FC<ApplyPromotionsDialogProps> = ({
                   </Button>
                 </div>
               )}
-              {jobError && <div className="text-red-600 dark:text-red-400">Progress read failed: {jobError}</div>}
+              {jobError && <div className="text-red-600 dark:text-red-400">{jobError}</div>}
+              <div className="flex justify-end">
+                <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={detachJob}>
+                  Stop following this job
+                </Button>
+              </div>
             </div>
           )}
 
           {/* Results */}
-          {result && outcome && (
+          {result && outcome && !running && (
             <div className="space-y-3">
               <div className={`p-3 rounded-lg border text-xs flex gap-2 ${outcome.cls}`}>
                 {outcome.icon}

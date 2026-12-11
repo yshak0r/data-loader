@@ -3,7 +3,9 @@ package database
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"strings"
+	"time"
 
 	"dc-loader-wails/backend/models"
 )
@@ -195,10 +197,26 @@ func (m *Manager) RequestPromotionJobCancel(ctx context.Context, jobID string) e
 	if err != nil {
 		return err
 	}
-	_, err = db.ExecContext(ctx,
-		`UPDATE [FIN].[KAS_TP_PROMO_JOBS] SET TP_CANCEL_REQUESTED = 'Y' WHERE TP_JOB_ID = @p1`,
+	return execJobUpdate(ctx, db, `UPDATE [FIN].[KAS_TP_PROMO_JOBS] SET TP_CANCEL_REQUESTED = 'Y' WHERE TP_JOB_ID = @p1`,
 		strings.TrimSpace(jobID))
-	return err
+}
+
+// execJobUpdate runs a job-table update that must neither hang on a row
+// lock held by the service nor silently update nothing.
+func execJobUpdate(ctx context.Context, db *sql.DB, query string, args ...any) error {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	res, err := db.ExecContext(ctx, "SET LOCK_TIMEOUT 10000; "+query, args...)
+	if err != nil {
+		if strings.Contains(err.Error(), "1222") || ctx.Err() != nil {
+			return fmt.Errorf("the job row is locked by the running service (waited 10 s); try again after the current promotion: %w", err)
+		}
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("no job row was updated (job finished already, or the loader login cannot update FIN.KAS_TP_PROMO_JOBS)")
+	}
+	return nil
 }
 
 // MarkPromotionJobAbandoned closes a RUNNING job whose service process
@@ -208,10 +226,9 @@ func (m *Manager) MarkPromotionJobAbandoned(ctx context.Context, jobID string, r
 	if err != nil {
 		return err
 	}
-	_, err = db.ExecContext(ctx, `
+	return execJobUpdate(ctx, db, `
 		UPDATE [FIN].[KAS_TP_PROMO_JOBS]
 		SET TP_JOB_STATUS = 'ABANDONED', TP_JOB_MESSAGE = LEFT(@p2, 150), TP_JOB_ENDED = GETDATE()
 		WHERE TP_JOB_ID = @p1 AND TP_JOB_STATUS IN ('QUEUED', 'RUNNING')`,
 		strings.TrimSpace(jobID), reason)
-	return err
 }
