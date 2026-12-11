@@ -80,7 +80,11 @@ function normalise(res: models.ApplyPromotionsResult): ApplyPromotionsResult {
 function normaliseJob(j: models.PromotionJob | null): PromotionJob | null {
   if (!j) return null;
   const job = j as unknown as PromotionJob;
-  return { ...job, result: job.result ? normalise(job.result as any) : null };
+  return {
+    ...job,
+    result: job.result ? normalise(job.result as any) : null,
+    callResult: job.callResult ? normalise(job.callResult as any) : null,
+  };
 }
 
 export const JOB_FINAL_STATUSES = ['DONE', 'FAILED', 'CANCELLED', 'ABANDONED'];

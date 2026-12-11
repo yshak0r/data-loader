@@ -475,6 +475,8 @@ export interface PromotionJob {
   found: boolean;
   callError: string;
   callDone: boolean;
+  /** SOAP answer once the call returned */
+  callResult: ApplyPromotionsResult | null;
   result: ApplyPromotionsResult | null;
   lastMessageNo: number;
 }

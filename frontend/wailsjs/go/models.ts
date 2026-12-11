@@ -738,6 +738,8 @@ export namespace models {
 	    secondsSinceUpdate: number;
 	    found: boolean;
 	    callError: string;
+	    callDone: boolean;
+	    callResult?: ApplyPromotionsResult;
 	    result?: ApplyPromotionsResult;
 	    lastMessageNo: number;
 	
@@ -763,6 +765,8 @@ export namespace models {
 	        this.secondsSinceUpdate = source["secondsSinceUpdate"];
 	        this.found = source["found"];
 	        this.callError = source["callError"];
+	        this.callDone = source["callDone"];
+	        this.callResult = this.convertValues(source["callResult"], ApplyPromotionsResult);
 	        this.result = this.convertValues(source["result"], ApplyPromotionsResult);
 	        this.lastMessageNo = source["lastMessageNo"];
 	    }

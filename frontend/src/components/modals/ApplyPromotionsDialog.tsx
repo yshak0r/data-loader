@@ -172,6 +172,27 @@ export const ApplyPromotionsDialog: React.FC<ApplyPromotionsDialogProps> = ({
           finishJob({ ...errorJobResult(msg), durationMs: elapsed });
           return;
         }
+        if (j.found && j.callDone && !JOB_FINAL_STATUSES.includes(j.status)) {
+          // The call has returned but the service never closed the job: it
+          // stopped inside the job steps. Show its answer (raw response) and
+          // what was saved so far instead of waiting forever.
+          const call = j.callResult;
+          const saved = j.result;
+          const why = call
+            ? call.outcome === 'error' || call.outcome === 'fatal'
+              ? `Service call ended with an error: ${call.message}`
+              : `Service call ended (${call.message}) but the job row was left ${j.status}.`
+            : `Service call ended but the job row was left ${j.status}.`;
+          finishJob({
+            ...(call ?? errorJobResult('')),
+            outcome: 'error',
+            message: `${why} Job ${j.jobId}: ${j.promosDone} of ${j.promosTotal} promotions saved. Check the raw SOAP response below.`,
+            promotions: call?.promotions?.length ? call.promotions : saved?.promotions ?? [],
+            messages: call?.messages?.length ? call.messages : st.messages,
+            durationMs: elapsed,
+          });
+          return;
+        }
         if (j.found && JOB_FINAL_STATUSES.includes(j.status)) {
           const full = await rossConnectClient.getPromotionJob(st.jobId, st.msgAfter, true);
           const res = (full?.result ?? j.result)!;

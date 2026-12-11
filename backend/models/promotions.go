@@ -145,6 +145,9 @@ type PromotionJob struct {
 	CallError string `json:"callError"`
 	// CallDone is true once the SOAP call of this process has returned.
 	CallDone bool `json:"callDone"`
+	// CallResult is the SOAP answer once the call has returned (includes
+	// the raw request/response and any service error).
+	CallResult *ApplyPromotionsResult `json:"callResult"`
 	// Result holds the rows saved so far (lines only when requested).
 	Result *ApplyPromotionsResult `json:"result"`
 	// LastMessageNo is the highest message number returned; pass it back

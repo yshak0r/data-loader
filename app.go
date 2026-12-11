@@ -364,6 +364,7 @@ const promoJobStaleSeconds = 30 * 60
 type promoJobCall struct {
 	done    bool
 	callErr string
+	result  *models.ApplyPromotionsResult
 }
 
 func newPromoJobID() string {
@@ -401,6 +402,7 @@ func (a *App) StartPromotionJob(cfg models.RossConnectConfig, req models.ApplyPr
 		res := rossconnect.ApplyPromotions(a.ctx, cfg, req)
 		a.jobsMu.Lock()
 		call.done = true
+		call.result = res
 		if res.Outcome == "error" || res.Outcome == "fatal" {
 			call.callErr = res.Message
 		}
@@ -421,6 +423,7 @@ func (a *App) GetPromotionJob(jobID string, msgAfter int, includeLines bool) (*m
 	call := a.jobCalls[jobID]
 	if call != nil && call.done {
 		j.CallDone = true
+		j.CallResult = call.result
 		j.CallError = call.callErr
 	}
 	a.jobsMu.Unlock()
