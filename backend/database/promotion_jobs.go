@@ -10,6 +10,11 @@ import (
 	"dc-loader-wails/backend/models"
 )
 
+// Reads use NOLOCK: Ross Connect runs the whole service call in one
+// database transaction, so the per-promotion COMMITs of the DML only
+// become committed when the call ends. Dirty reads let the progress show
+// while it runs; the final read happens after the call has returned.
+//
 // Background Apply Promotions jobs. RS_APPLY_PROMOTIONS writes the
 // KAS_TP_PROMO_JOB* tables (created by tp_apply_promotions_patch.dml) and
 // commits after every promotion; the tool only reads them, apart from the
@@ -56,7 +61,7 @@ func (m *Manager) GetPromotionJob(ctx context.Context, jobID string, msgAfter in
 	}
 	jobID = strings.TrimSpace(jobID)
 	j, err := scanJob(db.QueryRowContext(ctx,
-		`SELECT `+jobColumns+` FROM [FIN].[KAS_TP_PROMO_JOBS] WHERE TP_JOB_ID = @p1`, jobID))
+		`SELECT `+jobColumns+` FROM [FIN].[KAS_TP_PROMO_JOBS] WITH (NOLOCK) WHERE TP_JOB_ID = @p1`, jobID))
 	if err == sql.ErrNoRows {
 		return &models.PromotionJob{JobID: jobID, Found: false}, nil
 	}
@@ -86,7 +91,7 @@ func (m *Manager) GetPromotionJob(ctx context.Context, jobID string, msgAfter in
 			CAST(ISNULL(TP_LINES_QUALIFIED, 0) AS INT),
 			CAST(ISNULL(TP_LINES_APPLIED, 0) AS INT),
 			CAST(ISNULL(TP_LINES_FAILED, 0) AS INT)
-		FROM [FIN].[KAS_TP_PROMO_JOB_RESULTS]
+		FROM [FIN].[KAS_TP_PROMO_JOB_RESULTS] WITH (NOLOCK)
 		WHERE TP_JOB_ID = @p1
 		ORDER BY TP_RESULT_NO`, jobID)
 	if err != nil {
@@ -110,7 +115,7 @@ func (m *Manager) GetPromotionJob(ctx context.Context, jobID string, msgAfter in
 			LTRIM(RTRIM(ISNULL(RS_MESSAGE_NUMBER, ''))),
 			RTRIM(ISNULL(RS_MESSAGE_TEXT, '')),
 			CAST(ISNULL(RS_MESSAGE_SEVERITY, 0) AS INT)
-		FROM [FIN].[KAS_TP_PROMO_JOB_MESSAGES]
+		FROM [FIN].[KAS_TP_PROMO_JOB_MESSAGES] WITH (NOLOCK)
 		WHERE TP_JOB_ID = @p1 AND TP_MESSAGE_NO > @p2
 		ORDER BY TP_MESSAGE_NO`, jobID, msgAfter)
 	if err != nil {
@@ -152,7 +157,7 @@ func (m *Manager) GetPromotionJob(ctx context.Context, jobID string, msgAfter in
 				CAST(ISNULL(LINE_DISCOUNT, 0) AS FLOAT),
 				CAST(ISNULL(LINE_DISCOUNT_PERCENT, 0) AS FLOAT),
 				CAST(ISNULL(LINE_TAX, 0) AS FLOAT)
-			FROM [FIN].[KAS_TP_PROMO_JOB_LINES]
+			FROM [FIN].[KAS_TP_PROMO_JOB_LINES] WITH (NOLOCK)
 			WHERE TP_JOB_ID = @p1
 			ORDER BY TP_PROMOTION_CODE, DIVISION, ORDER_NUMBER, ORDER_LINE_NUMBER`, jobID)
 		if err != nil {
@@ -182,7 +187,7 @@ func (m *Manager) GetLatestPromotionJob(ctx context.Context, companyCode string)
 		return nil, err
 	}
 	j, err := scanJob(db.QueryRowContext(ctx,
-		`SELECT TOP 1 `+jobColumns+` FROM [FIN].[KAS_TP_PROMO_JOBS]
+		`SELECT TOP 1 `+jobColumns+` FROM [FIN].[KAS_TP_PROMO_JOBS] WITH (NOLOCK)
 		 WHERE COMPANY_CODE = @p1 ORDER BY TP_JOB_STARTED DESC, TP_JOB_ID DESC`, strings.TrimSpace(companyCode)))
 	if err == sql.ErrNoRows {
 		return nil, nil
