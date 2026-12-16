@@ -54,8 +54,8 @@ UPDATE N SET DC_LICENSE_PLATE_LINE = rn;
 -- 1. Constants / variables
 -- ---------------------------------------------------------------------------
 DECLARE @Q_SOURCE_MODULE   VARCHAR(10) = 'IC';   
-DECLARE @Q_LINE_TYPE       VARCHAR(10) = 'R';
-DECLARE @Q_RECORD_TYPE     VARCHAR(10) = 'R';
+DECLARE @Q_LINE_TYPE       VARCHAR(10) = 'S';
+DECLARE @Q_RECORD_TYPE     VARCHAR(10) = 'O';
 DECLARE @Q_ADJ_TYPE        VARCHAR(10) = 'R';
 DECLARE @Q_ALL_WAREHOUSES  VARCHAR(50) = '**';
 -- Status code of the on-hand (QOH) inventory status. IC_PRODUCT_STATUS must ALWAYS hold a QOH row for every
@@ -673,27 +673,25 @@ SELECT
         IF @HasBin = 1
         BEGIN
             SET @Step = N'IC_BIN_DETAIL_STATUS';
-            -- 1) DUPLICATE CHECK (same behaviour as the original plain INSERT): a row that already exists
-            --    and was NOT created earlier in this run is an error, never silently skipped or added to.
+            -- 1) AMBIGUITY GUARD (replaces the old 'row already exists' error): an existing row is now ADDED TO, like ROSS does.
+            --    Only stop if the key matches more than one row, because then it is unclear which row should receive the quantity.
             IF EXISTS (SELECT 1 FROM IC_BIN_DETAIL_STATUS T
                        JOIN #R r ON T.COMPANY_CODE = r.COMPANY_CODE AND T.WAREHOUSE = r.WAREHOUSE
-                      AND T.BIN_LOCATION = r.BIN_LOCATION AND T.PART_CODE = r.PART_CODE
-                      AND ISNULL(T.IC_LOT_NUMBER,'') = r.IC_LOT_NUMBER AND T.IC_LOT_SEQUENCE = 0
-                      AND T.IC_STATUS_CODE = r.IC_STATUS_CODE
-            JOIN #RU X ON T.UNIT_OF_MEASURE = X.UOM AND T.IC_PRODUCT_UOM_TYPE = X.UOM_TYPE
-                       WHERE NOT EXISTS (SELECT 1 FROM #RUN_ROWS RR
-                                         WHERE RR.TBL = N'IC_BIN_DETAIL_STATUS' AND RR.KEYTEXT = CONCAT(r.COMPANY_CODE,'|',r.WAREHOUSE,'|',r.BIN_LOCATION,'|',r.PART_CODE,'|',r.IC_LOT_NUMBER,'|',r.IC_STATUS_CODE,'|',X.UOM,'|',X.UOM_TYPE)))
-                THROW 51041, 'Duplicate key: IC_BIN_DETAIL_STATUS already contains a row for this company/warehouse/bin/part/lot/status/UOM.', 1;
+                                AND T.BIN_LOCATION = r.BIN_LOCATION AND T.PART_CODE = r.PART_CODE
+                                AND ISNULL(T.IC_LOT_NUMBER,'') = r.IC_LOT_NUMBER AND T.IC_LOT_SEQUENCE = 0
+                                AND T.IC_STATUS_CODE = r.IC_STATUS_CODE
+                       JOIN #RU X ON T.UNIT_OF_MEASURE = X.UOM AND T.IC_PRODUCT_UOM_TYPE = X.UOM_TYPE
+                       GROUP BY X.UOM, X.UOM_TYPE HAVING COUNT(*) > 1)
+                THROW 51045, 'Ambiguous: IC_BIN_DETAIL_STATUS holds more than one row for this company/warehouse/bin/part/lot/status/UOM, so the quantity cannot be added safely.', 1;
 
-            -- 2) rows created earlier in this run by another source record of the same key: add the quantity
+            -- 2) existing row (from an earlier run OR created earlier in this run): add the quantity
             UPDATE T SET T.IC_QUANTITY = T.IC_QUANTITY + X.QTY
             FROM IC_BIN_DETAIL_STATUS T
             JOIN #R r ON T.COMPANY_CODE = r.COMPANY_CODE AND T.WAREHOUSE = r.WAREHOUSE
                       AND T.BIN_LOCATION = r.BIN_LOCATION AND T.PART_CODE = r.PART_CODE
                       AND ISNULL(T.IC_LOT_NUMBER,'') = r.IC_LOT_NUMBER AND T.IC_LOT_SEQUENCE = 0
                       AND T.IC_STATUS_CODE = r.IC_STATUS_CODE
-            JOIN #RU X ON T.UNIT_OF_MEASURE = X.UOM AND T.IC_PRODUCT_UOM_TYPE = X.UOM_TYPE
-            JOIN #RUN_ROWS RR ON RR.TBL = N'IC_BIN_DETAIL_STATUS' AND RR.KEYTEXT = CONCAT(r.COMPANY_CODE,'|',r.WAREHOUSE,'|',r.BIN_LOCATION,'|',r.PART_CODE,'|',r.IC_LOT_NUMBER,'|',r.IC_STATUS_CODE,'|',X.UOM,'|',X.UOM_TYPE);
+            JOIN #RU X ON T.UNIT_OF_MEASURE = X.UOM AND T.IC_PRODUCT_UOM_TYPE = X.UOM_TYPE;
 
             -- 3) insert what does not exist yet
             INSERT INTO IC_BIN_DETAIL_STATUS
@@ -722,25 +720,23 @@ SELECT
         IF @HasLot = 1
         BEGIN
             SET @Step = N'IC_LOT_STATUS';
-            -- 1) DUPLICATE CHECK (same behaviour as the original plain INSERT): a row that already exists
-            --    and was NOT created earlier in this run is an error, never silently skipped or added to.
+            -- 1) AMBIGUITY GUARD (replaces the old 'row already exists' error): an existing row is now ADDED TO, like ROSS does.
+            --    Only stop if the key matches more than one row, because then it is unclear which row should receive the quantity.
             IF EXISTS (SELECT 1 FROM IC_LOT_STATUS T
                        JOIN #R r ON T.COMPANY_CODE = r.COMPANY_CODE AND T.WAREHOUSE = r.WAREHOUSE
-                      AND T.PART_CODE = r.PART_CODE AND T.IC_LOT_NUMBER = r.IC_LOT_NUMBER
-                      AND T.IC_STATUS_CODE = r.IC_STATUS_CODE AND T.IC_LOT_SEQUENCE = 0
-            JOIN #RU X ON T.UNIT_OF_MEASURE = X.UOM AND T.IC_PRODUCT_UOM_TYPE = X.UOM_TYPE
-                       WHERE NOT EXISTS (SELECT 1 FROM #RUN_ROWS RR
-                                         WHERE RR.TBL = N'IC_LOT_STATUS' AND RR.KEYTEXT = CONCAT(r.COMPANY_CODE,'|',r.WAREHOUSE,'|',r.PART_CODE,'|',r.IC_LOT_NUMBER,'|',r.IC_STATUS_CODE,'|',X.UOM,'|',X.UOM_TYPE)))
-                THROW 51042, 'Duplicate key: IC_LOT_STATUS already contains a row for this company/warehouse/part/lot/status/UOM.', 1;
+                                AND T.PART_CODE = r.PART_CODE AND T.IC_LOT_NUMBER = r.IC_LOT_NUMBER
+                                AND T.IC_STATUS_CODE = r.IC_STATUS_CODE AND T.IC_LOT_SEQUENCE = 0
+                       JOIN #RU X ON T.UNIT_OF_MEASURE = X.UOM AND T.IC_PRODUCT_UOM_TYPE = X.UOM_TYPE
+                       GROUP BY X.UOM, X.UOM_TYPE HAVING COUNT(*) > 1)
+                THROW 51046, 'Ambiguous: IC_LOT_STATUS holds more than one row for this company/warehouse/part/lot/status/UOM, so the quantity cannot be added safely.', 1;
 
-            -- 2) rows created earlier in this run by another source record of the same key: add the quantity
+            -- 2) existing row (from an earlier run OR created earlier in this run): add the quantity
             UPDATE T SET T.IC_QUANTITY = T.IC_QUANTITY + X.QTY
             FROM IC_LOT_STATUS T
             JOIN #R r ON T.COMPANY_CODE = r.COMPANY_CODE AND T.WAREHOUSE = r.WAREHOUSE
                       AND T.PART_CODE = r.PART_CODE AND T.IC_LOT_NUMBER = r.IC_LOT_NUMBER
                       AND T.IC_STATUS_CODE = r.IC_STATUS_CODE AND T.IC_LOT_SEQUENCE = 0
-            JOIN #RU X ON T.UNIT_OF_MEASURE = X.UOM AND T.IC_PRODUCT_UOM_TYPE = X.UOM_TYPE
-            JOIN #RUN_ROWS RR ON RR.TBL = N'IC_LOT_STATUS' AND RR.KEYTEXT = CONCAT(r.COMPANY_CODE,'|',r.WAREHOUSE,'|',r.PART_CODE,'|',r.IC_LOT_NUMBER,'|',r.IC_STATUS_CODE,'|',X.UOM,'|',X.UOM_TYPE);
+            JOIN #RU X ON T.UNIT_OF_MEASURE = X.UOM AND T.IC_PRODUCT_UOM_TYPE = X.UOM_TYPE;
 
             -- 3) insert what does not exist yet
             INSERT INTO IC_LOT_STATUS
@@ -893,23 +889,21 @@ SELECT
         IF @HasBin = 1
         BEGIN
             SET @Step = N'BIN_LOCATION_DETAILS';
-            -- 1) DUPLICATE CHECK (same behaviour as the original plain INSERT): a row that already exists
-            --    and was NOT created earlier in this run is an error, never silently skipped or added to.
+            -- 1) AMBIGUITY GUARD (replaces the old 'row already exists' error): an existing row is now ADDED TO, like ROSS does.
+            --    Only stop if the key matches more than one row, because then it is unclear which row should receive the quantity.
             IF EXISTS (SELECT 1 FROM BIN_LOCATION_DETAILS T
                        JOIN #R r ON T.COMPANY_CODE = r.COMPANY_CODE AND T.WAREHOUSE = r.WAREHOUSE
-                      AND T.BIN_LOCATION = r.BIN_LOCATION AND T.PART_CODE = r.PART_CODE
-                      AND ISNULL(T.IC_LOT_NUMBER,'') = r.IC_LOT_NUMBER
-                       WHERE NOT EXISTS (SELECT 1 FROM #RUN_ROWS RR
-                                         WHERE RR.TBL = N'BIN_LOCATION_DETAILS' AND RR.KEYTEXT = CONCAT(r.COMPANY_CODE,'|',r.WAREHOUSE,'|',r.BIN_LOCATION,'|',r.PART_CODE,'|',r.IC_LOT_NUMBER)))
-                THROW 51044, 'Duplicate key: BIN_LOCATION_DETAILS already contains a row for this company/warehouse/bin/part/lot.', 1;
+                                AND T.BIN_LOCATION = r.BIN_LOCATION AND T.PART_CODE = r.PART_CODE
+                                AND ISNULL(T.IC_LOT_NUMBER,'') = r.IC_LOT_NUMBER
+                       GROUP BY r.GEM_DBKEY HAVING COUNT(*) > 1)
+                THROW 51047, 'Ambiguous: BIN_LOCATION_DETAILS holds more than one row for this company/warehouse/bin/part/lot, so the quantity cannot be added safely.', 1;
 
-            -- 2) rows created earlier in this run by another source record of the same key: add the quantity
+            -- 2) existing row (from an earlier run OR created earlier in this run): add the quantity
             UPDATE T SET T.QTY_IN_BIN = T.QTY_IN_BIN + ISNULL(r.QTY_1, 0)
             FROM BIN_LOCATION_DETAILS T
             JOIN #R r ON T.COMPANY_CODE = r.COMPANY_CODE AND T.WAREHOUSE = r.WAREHOUSE
                       AND T.BIN_LOCATION = r.BIN_LOCATION AND T.PART_CODE = r.PART_CODE
-                      AND ISNULL(T.IC_LOT_NUMBER,'') = r.IC_LOT_NUMBER
-            JOIN #RUN_ROWS RR ON RR.TBL = N'BIN_LOCATION_DETAILS' AND RR.KEYTEXT = CONCAT(r.COMPANY_CODE,'|',r.WAREHOUSE,'|',r.BIN_LOCATION,'|',r.PART_CODE,'|',r.IC_LOT_NUMBER);
+                      AND ISNULL(T.IC_LOT_NUMBER,'') = r.IC_LOT_NUMBER;
 
             -- 3) insert what does not exist yet
             INSERT INTO BIN_LOCATION_DETAILS
@@ -1058,15 +1052,15 @@ SELECT
                 INSERT INTO IC_QUALITY_DOCS
                 (COMPANY_CODE, QUALITY_DOC_NBR, SOURCE_MODULE, IC_STATUS_CODE, SYSTEM_DATE, USERNAME, DIVISION,
                  FACTORY, ORIGINAL_DOCUMENT_NUMBER, ORIGINAL_DOCUMENT_LINE, ORIGINAL_DOCUMENT_SEQUENCE,
-                 SYS_CURRENCY_RATE, MOVEMENT_CODE, COST_CENTER, PART_CODE, IC_LOT_NUMBER, IC_LOT_SEQUENCE,
+                 SYS_CURRENCY_RATE,SYS_CURRENCY_CODE, MOVEMENT_CODE, COST_CENTER, PART_CODE, IC_LOT_NUMBER, IC_LOT_SEQUENCE,
                  IC_PACK_OR_CAP_UNIT, IC_NOT_CAP_UNIT, IC_CAP_IF_PACKED_UNIT, QUALITY_CODE, STATUS_FLAG,
                  SYS_CURRENCY_RATIO_INDIC, QC_RESULTS_STATUS, PM_EXEC_APPROVAL_STATUS, PM_MFG_APPROVAL_STATUS,
                  PM_SHIP_APPROVAL_STATUS, RCS_CONVERSION_STATUS, ATP_STATUS_START_DATE)
                 SELECT r.COMPANY_CODE, @Q_DOC_NBR, @Q_SOURCE_MODULE, r.IC_STATUS_CODE, GETDATE(), '', r.DIVISION,
                        '', '', '', 0,
-                       1, @Q_MOVE, '', r.PART_CODE, r.IC_LOT_NUMBER, 0,
+                       1,'USD', @Q_MOVE, '', r.PART_CODE, r.IC_LOT_NUMBER, 0,
                        ISNULL(r.UOM_1, ''), '', '', '', '',
-                       '', '', '', '',
+                       'M', '', '', '',
                        '', '', GETDATE()
                 FROM #R r;
 

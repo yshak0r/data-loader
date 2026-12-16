@@ -1,3 +1,4 @@
+
 -- ============================================================================
 -- VALIDATION: FIN.KAS_SO_LOADS
 -- Set-based, re-runnable, keyed on ID
@@ -139,12 +140,11 @@ SELECT
         X.R7a_msg, X.R7b_msg,
         X.R8a_msg, X.R8b_msg, X.R8c_msg, X.R8d_msg, X.R8e_msg,
         X.R9a_msg, X.R9b_msg, X.R9c_msg,
-        X.R10_msg,
         X.R11_msg,
         X.R12_msg,
         X.R14a_msg, X.R14b_msg, X.R14c_msg, X.R14d_msg, X.R14e_msg, X.R14f_msg, X.R14g_msg, X.R14h_msg, X.R14i_msg, X.R14j_msg,
         X.R14k_msg, X.R14l_msg,
-        X.R15c_msg, X.R15d_msg, X.R15e_msg
+        X.R15a_msg, X.R15c_msg, X.R15d_msg, X.R15e_msg
     ), 1, 2, ''), '') AS MSG,
     -- one flag per rule, so the summary does not depend on message text
     CASE WHEN CONCAT(X.R1a_msg, X.R1b_msg, X.R1c_msg, X.R1d_msg, X.R1e_msg, X.R1f_msg,
@@ -158,11 +158,10 @@ SELECT
     CASE WHEN CONCAT(X.R7a_msg, X.R7b_msg) <> '' THEN 1 ELSE 0 END AS F7,
     CASE WHEN CONCAT(X.R8a_msg, X.R8b_msg, X.R8c_msg, X.R8d_msg, X.R8e_msg) <> '' THEN 1 ELSE 0 END AS F8,
     CASE WHEN CONCAT(X.R9a_msg, X.R9b_msg, X.R9c_msg) <> '' THEN 1 ELSE 0 END AS F9,
-    CASE WHEN X.R10_msg <> '' THEN 1 ELSE 0 END AS F10,
     CASE WHEN X.R11_msg <> '' THEN 1 ELSE 0 END AS F11,
     CASE WHEN X.R12_msg <> '' THEN 1 ELSE 0 END AS F12,
     CASE WHEN CONCAT(X.R14a_msg, X.R14b_msg, X.R14c_msg, X.R14d_msg, X.R14e_msg, X.R14f_msg, X.R14g_msg, X.R14h_msg, X.R14i_msg, X.R14j_msg, X.R14k_msg, X.R14l_msg) <> '' THEN 1 ELSE 0 END AS F14,
-    CASE WHEN CONCAT(X.R15c_msg, X.R15d_msg, X.R15e_msg) <> '' THEN 1 ELSE 0 END AS F15,
+    CASE WHEN CONCAT(X.R15a_msg, X.R15c_msg, X.R15d_msg, X.R15e_msg) <> '' THEN 1 ELSE 0 END AS F15,
     CAST(0 AS INT) AS F13
 INTO #R
 FROM K0 K
@@ -455,12 +454,6 @@ CROSS APPLY (SELECT
     CASE WHEN K.FREIGHT IS NOT NULL AND K.FREIGHT < 0
          THEN '; FREIGHT cannot be negative' ELSE '' END AS R9c_msg,
 
-    -- ---- RULE 10: date order
-    CASE WHEN K.ORDER_DATE IS NOT NULL
-          AND K.SYS_DELIVERY_DATE IS NOT NULL
-          AND K.SYS_DELIVERY_DATE < K.ORDER_DATE
-         THEN '; SYS_DELIVERY_DATE cannot be before ORDER_DATE' ELSE '' END AS R10_msg,
-
     -- ---- RULE 11: duplicate staging line - DISABLED: the same part (even identical lines) may appear on several lines
     '' AS R11_msg,
 
@@ -570,6 +563,11 @@ CROSS APPLY (SELECT
          ELSE '' END AS R14l_msg,
 
     -- ---- RULE 15: shipping fields (SYS_SHIPPING_DATE, SOP_SHIPPING_TERMS_CODE, TP_PRICING_CODE)
+    -- 15a: shipping date cannot be after the delivery date (compared as dates, time of day ignored)
+    CASE WHEN K.SYS_SHIPPING_DATE IS NOT NULL
+          AND K.SYS_DELIVERY_DATE IS NOT NULL
+          AND CAST(K.SYS_SHIPPING_DATE AS DATE) > CAST(K.SYS_DELIVERY_DATE AS DATE)
+         THEN '; SYS_SHIPPING_DATE cannot be after SYS_DELIVERY_DATE' ELSE '' END AS R15a_msg,
     -- 15c: a staging shipping terms code must be a valid code in SOP_SHIPPING_TERMS. It does NOT have to be
     --      defined on the customer or the customer address. Blank is fine: the loader then takes the code from
     --      CUSTOMER_ADDRESSES, then CUSTOMERS.
@@ -854,7 +852,7 @@ FROM (
         ISNULL(SUM(F1), 0)  AS r1,  ISNULL(SUM(F2), 0)  AS r2,  ISNULL(SUM(F3), 0)  AS r3,
         ISNULL(SUM(F4), 0)  AS r4,  ISNULL(SUM(F5), 0)  AS r5,  ISNULL(SUM(F6), 0)  AS r6,
         ISNULL(SUM(F7), 0)  AS r7,  ISNULL(SUM(F8), 0)  AS r8,  ISNULL(SUM(F9), 0)  AS r9,
-        ISNULL(SUM(F10), 0) AS r10, ISNULL(SUM(F11), 0) AS r11, ISNULL(SUM(F12), 0) AS r12,
+        ISNULL(SUM(F11), 0) AS r11, ISNULL(SUM(F12), 0) AS r12,
         ISNULL(SUM(F13), 0) AS r13, ISNULL(SUM(F14), 0) AS r14, ISNULL(SUM(F15), 0) AS r15,
         ISNULL(SUM(CASE WHEN MSG IS NOT NULL THEN 1 ELSE 0 END), 0) AS total_err
     FROM #R
@@ -869,7 +867,6 @@ CROSS APPLY (VALUES
     (7,  'Rule 7 - Supported scenario (S/N, S/Y, P/N)',            C.r7),
     (8,  'Rule 8 - Sales and price UOM valid',                       C.r8),
     (9,  'Rule 9 - QUANTITY /price/freight valid',                    C.r9),
-    (10, 'Rule 10 - Delivery date not before order date',            C.r10),
     (11, 'Rule 11 - Duplicate staging line (disabled)',              C.r11),
     (12, 'Rule 12 - Order group already processed',                  C.r12),
     (13, 'Rule 13 - Clean line in an order group with a failed line', C.r13),

@@ -24,14 +24,13 @@ SELECT
     K.GEM_DBKEY,
     NULLIF(STUFF(CONCAT(
         X.R1_msg, X.R1b_msg, X.R1c_msg, X.R2a_msg, X.R2b_msg,
-        X.R3a_msg, X.R3b_msg, X.R3c_msg, X.R3d_msg, X.R4_msg, X.R5_msg,
-        X.R6a_msg, X.R6b_msg,X.R6c_msg, X.R6d_msg, X.R7_msg, X.R8_msg, X.R8b_msg,
+        X.R3a_msg, X.R3b_msg, X.R3c_msg, X.R3d_msg, X.R4_msg, X.R5_msg, X.R5b_msg,
+        X.R6a_msg, X.R6b_msg,X.R6c_msg, X.R6d_msg, X.R7_msg, X.R8b_msg,
         X.R9a_msg, X.R9b_msg, X.R9c_msg, X.R9d_msg
     ), 1, 2, ''), '') AS MSG
 INTO #R
 FROM (
     SELECT K0.*,
-        COUNT(*) OVER (PARTITION BY K0.DC_LICENSE_PLATE_ID, K0.PART_CODE, K0.IC_LOT_NUMBER) AS DupCnt,
         MIN(K0.WAREHOUSE)    OVER (PARTITION BY K0.DC_LICENSE_PLATE_ID)                  AS WhMin,
         MAX(K0.WAREHOUSE)    OVER (PARTITION BY K0.DC_LICENSE_PLATE_ID)                  AS WhMax,
         MIN(K0.BIN_LOCATION) OVER (PARTITION BY K0.DC_LICENSE_PLATE_ID, K0.WAREHOUSE)    AS BinMin,
@@ -96,6 +95,11 @@ CROSS APPLY (SELECT
     CASE WHEN PM.BATCHES_EXIST = 'Y' AND NULLIF(LTRIM(RTRIM(K.IC_LOT_NUMBER)), '') IS NULL
          THEN CONCAT('; Lot number required: part ', K.PART_CODE, ' is lotted (BATCHES_EXIST = Y)')
          ELSE '' END AS R5_msg,
+    -- 5b: lot number must be blank if the part is NOT lotted (missing part is reported by Rule 2)
+    CASE WHEN PM.PART_CODE IS NOT NULL AND ISNULL(PM.BATCHES_EXIST, '') <> 'Y'
+          AND NULLIF(LTRIM(RTRIM(K.IC_LOT_NUMBER)), '') IS NOT NULL
+         THEN CONCAT('; Lot number not allowed: part ', K.PART_CODE, ' is non-lotted, remove lot number ', K.IC_LOT_NUMBER)
+         ELSE '' END AS R5b_msg,
 
     -- ---- RULE 6: Batch expiry checks
     CASE WHEN PM.BATCHES_EXIST = 'Y' AND PM.BATCH_EXPIRY = 'Y'
@@ -144,14 +148,12 @@ CROSS APPLY (SELECT
            THEN CONCAT('; Packaging item doesn''t exist: UOM_1 ', K.UOM_1, ' is not a packaging unit (IC_PRODUCT_UOM_TYPE = P) in IC_PRODUCT_MASTER_UNITS for part ', K.PART_CODE)
       ELSE '' END AS R7_msg,
 
-    -- ---- RULE 8: Duplicate LPN (LPN + PART_CODE + IC_LOT_NUMBER)
-    CASE WHEN K.DupCnt > 1
-         THEN CONCAT('; Duplicate LPN: ', K.DupCnt,
-                     ' rows share DC_LICENSE_PLATE_ID ', K.DC_LICENSE_PLATE_ID,
-                     ', PART_CODE ', K.PART_CODE, ', IC_LOT_NUMBER ', K.IC_LOT_NUMBER)
-         ELSE '' END AS R8_msg,
-
-    CASE WHEN EXISTS (SELECT 1 FROM DC_LICENSE_PLATES L
+    -- ---- RULE 8: LPN already in inventory
+    -- NOTE: repeated rows in the load for the same LPN + PART_CODE + IC_LOT_NUMBER are NOT errors.
+    -- ROSS Inventory Increase merges them into one LPN record and adds the quantities.
+    -- Different lots / statuses on one LPN are also valid (separate LPN lines).
+    CASE WHEN NULLIF(LTRIM(RTRIM(K.DC_LICENSE_PLATE_ID)), '') IS NOT NULL
+          AND EXISTS (SELECT 1 FROM DC_LICENSE_PLATES L
                            WHERE L.COMPANY_CODE = K.COMPANY_CODE
                              AND L.DC_LICENSE_PLATE_ID = K.DC_LICENSE_PLATE_ID)
          THEN CONCAT('; Duplicate LPN: ', K.DC_LICENSE_PLATE_ID,
@@ -167,11 +169,12 @@ CROSS APPLY (SELECT
     CASE WHEN NULLIF(LTRIM(RTRIM(K.DC_LICENSE_PLATE_ID)), '') IS NOT NULL
           AND K.WhMin <> K.WhMax
          THEN CONCAT('; DC_LICENSE_PLATE_ID ', K.DC_LICENSE_PLATE_ID, ' is assigned to multiple warehouses: ',
-              (SELECT STRING_AGG(d.WAREHOUSE, ', ') WITHIN GROUP (ORDER BY d.WAREHOUSE)
-               FROM (SELECT DISTINCT T.WAREHOUSE FROM KAS_DC_LOADS T
+              (SELECT STRING_AGG(CAST(d.WAREHOUSE AS varchar(max)), ', ') WITHIN GROUP (ORDER BY d.WAREHOUSE)
+               FROM (SELECT DISTINCT TOP (10) T.WAREHOUSE FROM KAS_DC_LOADS T
                      WHERE T.DC_LICENSE_PLATE_ID = K.DC_LICENSE_PLATE_ID
                        AND ISNULL(T.STATUS_FLAG, '') <> @POPULATED
-                       AND T.WAREHOUSE IS NOT NULL) d))
+                       AND T.WAREHOUSE IS NOT NULL
+                     ORDER BY T.WAREHOUSE) d))
          ELSE '' END AS R9c_msg,
     -- 9d: LPN with more than one bin location in the same warehouse
     CASE WHEN NULLIF(LTRIM(RTRIM(K.DC_LICENSE_PLATE_ID)), '') IS NOT NULL
@@ -179,12 +182,13 @@ CROSS APPLY (SELECT
           AND K.BinMin <> K.BinMax
          THEN CONCAT('; DC_LICENSE_PLATE_ID ', K.DC_LICENSE_PLATE_ID, ' has multiple bin locations in warehouse ',
               K.WAREHOUSE, ': ',
-              (SELECT STRING_AGG(d.BIN_LOCATION, ', ') WITHIN GROUP (ORDER BY d.BIN_LOCATION)
-               FROM (SELECT DISTINCT T.BIN_LOCATION FROM KAS_DC_LOADS T
+              (SELECT STRING_AGG(CAST(d.BIN_LOCATION AS varchar(max)), ', ') WITHIN GROUP (ORDER BY d.BIN_LOCATION)
+               FROM (SELECT DISTINCT TOP (10) T.BIN_LOCATION FROM KAS_DC_LOADS T
                      WHERE T.DC_LICENSE_PLATE_ID = K.DC_LICENSE_PLATE_ID
                        AND T.WAREHOUSE = K.WAREHOUSE
                        AND ISNULL(T.STATUS_FLAG, '') <> @POPULATED
-                       AND T.BIN_LOCATION IS NOT NULL) d))
+                       AND T.BIN_LOCATION IS NOT NULL
+                     ORDER BY T.BIN_LOCATION) d))
          ELSE '' END AS R9d_msg
 ) X;
 
@@ -215,6 +219,7 @@ FROM (
         ISNULL(SUM(CASE WHEN RS_MESSAGE_TEXT LIKE '%Bin location%' THEN 1 ELSE 0 END), 0) AS r3,
         ISNULL(SUM(CASE WHEN RS_MESSAGE_TEXT LIKE '%has no PRODUCT_WAREHOUSE record%' THEN 1 ELSE 0 END), 0) AS r4,
         ISNULL(SUM(CASE WHEN RS_MESSAGE_TEXT LIKE '%Lot number required%' THEN 1 ELSE 0 END), 0) AS r5,
+        ISNULL(SUM(CASE WHEN RS_MESSAGE_TEXT LIKE '%Lot number not allowed%' THEN 1 ELSE 0 END), 0) AS r5b,
         ISNULL(SUM(CASE WHEN RS_MESSAGE_TEXT LIKE '%Batch date%'
                          OR RS_MESSAGE_TEXT LIKE '%Creation date cannot be later%'
                          OR RS_MESSAGE_TEXT LIKE '%Retest date cannot be later%' THEN 1 ELSE 0 END), 0) AS r6,
@@ -231,13 +236,14 @@ CROSS APPLY (VALUES
     (3,  'Rule 3 - Bin location exists and valid',                  C.r3),
     (4,  'Rule 4 - PRODUCT_WAREHOUSE record exists',                C.r4),
     (5,  'Rule 5 - Lot number required if lotted',                  C.r5),
-    (6,  'Rule 6 - Batch date required if lotted + BATCH_EXPIRY=Y', C.r6),
-    (7,  'Rule 7 - UOM_1 matches appropriate UOM',                  C.r7),
-    (8,  'Rule 8 - Duplicate LPN',                                  C.r8),
-    (9,  'Rule 9 - DC_LICENSE_PLATE_ID checks',                     C.r9),
-    (10, 'Total rows with errors',                                  C.total_err),
-    (11, 'Total rows validated (passed)', (SELECT COUNT(*) FROM KAS_DC_LOADS WHERE STATUS_FLAG = 'V')),
-    (12, 'Rows skipped - already populated (not touched)', (SELECT COUNT(*) FROM KAS_DC_LOADS WHERE STATUS_FLAG = @POPULATED))
+    (6,  'Rule 5b - Lot number not allowed if non-lotted',           C.r5b),
+    (7,  'Rule 6 - Batch date required if lotted + BATCH_EXPIRY=Y', C.r6),
+    (8,  'Rule 7 - UOM_1 matches appropriate UOM',                  C.r7),
+    (9,  'Rule 8 - LPN already exists in inventory',                C.r8),
+    (10,  'Rule 9 - DC_LICENSE_PLATE_ID checks',                     C.r9),
+    (11, 'Total rows with errors',                                  C.total_err),
+    (12, 'Total rows validated (passed)', (SELECT COUNT(*) FROM KAS_DC_LOADS WHERE STATUS_FLAG = 'V')),
+    (13, 'Rows skipped - already populated (not touched)', (SELECT COUNT(*) FROM KAS_DC_LOADS WHERE STATUS_FLAG = @POPULATED))
 ) V (Sort_Order, Rule_Name, Error_Count)
 ORDER BY V.Sort_Order;
 
