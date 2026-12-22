@@ -17,6 +17,7 @@ import {
   Trash2,
   Percent,
   Settings,
+  ArrowUpDown,
 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../ui/card';
 import { Button } from '../ui/button';
@@ -41,9 +42,11 @@ interface DashboardViewProps {
   onOpenCleanDialog?: () => void;
   onOpenClearStagedDialog?: () => void;
   onOpenApplyPromotions?: () => void;
+  onOpenInventoryAdjustment?: () => void;
   onOpenRossConnectSettings?: () => void;
   rossConnectConfigured?: boolean;
   lastPromotionSummary?: string;
+  lastInventoryAdjustmentSummary?: string;
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
@@ -63,12 +66,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onOpenCleanDialog,
   onOpenClearStagedDialog,
   onOpenApplyPromotions,
+  onOpenInventoryAdjustment,
   onOpenRossConnectSettings,
   rossConnectConfigured = false,
   lastPromotionSummary,
+  lastInventoryAdjustmentSummary,
 }) => {
   const promoStep = domain === 'sales_orders' && !!onOpenApplyPromotions;
-  const stepNo = (n: number) => (promoStep ? n + 1 : n);
+  const invAdjStep = domain === 'inventory' && !!onOpenInventoryAdjustment;
+  const stepNo = (n: number) => (promoStep || invAdjStep ? n + 1 : n);
   const total = counts.total;
   const validCount = counts.valid;
   const errorCount = counts.error;
@@ -404,6 +410,42 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   >
                     <Percent className="w-3.5 h-3.5 mr-1 text-purple-500" />
                     {rossConnectConfigured ? 'Apply Promotions' : 'Configure'}
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            {invAdjStep && (
+              <div className="flex items-center justify-between p-3 rounded-lg bg-sky-500/5 border border-sky-500/20">
+                <div>
+                  <p className="text-xs font-medium text-foreground flex items-center gap-1.5">
+                    <ArrowUpDown className="w-3.5 h-3.5 text-sky-500" /> 3. Inventory Increase / Decrease V2 (Ross Connect)
+                  </p>
+                  <p className="text-[11px] text-muted-foreground">
+                    Post inventory adjustments via <span className="font-mono text-foreground">RS_INCR_INVENTORY_V2</span> / <span className="font-mono text-foreground">RS_DECR_INVENTORY_V2</span>.
+                  </p>
+                  {lastInventoryAdjustmentSummary && (
+                    <p className="text-[11px] text-sky-700 dark:text-sky-300 mt-0.5">Last run: {lastInventoryAdjustmentSummary}</p>
+                  )}
+                  {!rossConnectConfigured && (
+                    <p className="text-[11px] text-amber-600 dark:text-amber-400 mt-0.5">Ross Connect is not configured.</p>
+                  )}
+                </div>
+                <div className="flex items-center gap-1 shrink-0 ml-3">
+                  {onOpenRossConnectSettings && (
+                    <Button size="sm" variant="ghost" onClick={onOpenRossConnectSettings} className="text-xs px-2" title="Ross Connect settings">
+                      <Settings className="w-3.5 h-3.5" />
+                    </Button>
+                  )}
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={rossConnectConfigured ? onOpenInventoryAdjustment : onOpenRossConnectSettings}
+                    disabled={isExecRunning}
+                    className="text-xs"
+                  >
+                    <ArrowUpDown className="w-3.5 h-3.5 mr-1 text-sky-500" />
+                    {rossConnectConfigured ? 'Adjust Inventory' : 'Configure'}
                   </Button>
                 </div>
               </div>

@@ -11,6 +11,7 @@ import { ConnectionDialog } from '@/components/modals/ConnectionDialog';
 import { CleanDatabaseDialog } from '@/components/modals/CleanDatabaseDialog';
 import { ClearStagedDataDialog } from '@/components/modals/ClearStagedDataDialog';
 import { ApplyPromotionsDialog } from '@/components/modals/ApplyPromotionsDialog';
+import { InventoryAdjustmentDialog } from '@/components/modals/InventoryAdjustmentDialog';
 import { RossConnectSettingsDialog } from '@/components/modals/RossConnectSettingsDialog';
 import { CustomTableDialog } from '@/components/modals/CustomTableDialog';
 import { ActivationModal } from '@/components/modals/ActivationModal';
@@ -28,6 +29,8 @@ import {
   RossConnectConfig,
   ApplyPromotionsRequest,
   ApplyPromotionsResult,
+  InventoryAdjustmentRequest,
+  InventoryAdjustmentResult,
 } from '@/types/dcloader';
 import { loadRossConnectConfig, saveRossConnectConfig, isRossConnectConfigured } from '@/lib/rossConnectClient';
 import { LicenseStatus } from '@/types/security';
@@ -88,8 +91,10 @@ export const App: React.FC = () => {
   const [isClearStagedDialogOpen, setIsClearStagedDialogOpen] = useState(false);
   const [rossConnectConfig, setRossConnectConfig] = useState<RossConnectConfig>(() => loadRossConnectConfig());
   const [isApplyPromotionsOpen, setIsApplyPromotionsOpen] = useState(false);
+  const [isInventoryAdjustmentOpen, setIsInventoryAdjustmentOpen] = useState(false);
   const [isRossConnectSettingsOpen, setIsRossConnectSettingsOpen] = useState(false);
   const [lastPromotionSummary, setLastPromotionSummary] = useState<string>('');
+  const [lastInventoryAdjustmentSummary, setLastInventoryAdjustmentSummary] = useState<string>('');
   const [isCustomTableDialogOpen, setIsCustomTableDialogOpen] = useState(false);
   const [isActivationOpen, setIsActivationOpen] = useState(false);
   const [isOperatorLoginOpen, setIsOperatorLoginOpen] = useState(false);
@@ -466,6 +471,28 @@ export const App: React.FC = () => {
       setLastPromotionSummary(
         `${res.simulate ? 'Simulate' : 'Live'} at ${when} - ${res.outcome.toUpperCase()}, ${res.summary.total} promotion(s), ${res.summary.linesQualified} line(s) qualified, ${res.summary.linesApplied} applied`
       );
+    },
+    [addExecutionLog]
+  );
+
+  const handleInventoryAdjustmentStart = useCallback(
+    (req: InventoryAdjustmentRequest) => {
+      addExecutionLog(
+        'inventory',
+        'info',
+        `[Inventory V2] ${req.direction} started - company ${req.control.companyCode}, movement ${req.control.movementCode}, ${req.lines.length} line(s)`
+      );
+    },
+    [addExecutionLog]
+  );
+
+  const handleInventoryAdjustmentComplete = useCallback(
+    (res: InventoryAdjustmentResult) => {
+      const level: ExecutionLogEntry['level'] =
+        res.outcome === 'info' ? 'success' : res.outcome === 'warn' ? 'warn' : 'error';
+      addExecutionLog('inventory', level, `[Inventory V2] ${res.message} (${(res.durationMs / 1000).toFixed(1)} s)`);
+      const when = new Date().toLocaleTimeString();
+      setLastInventoryAdjustmentSummary(`${res.direction} at ${when} - ${res.outcome.toUpperCase()}: ${res.message}`);
     },
     [addExecutionLog]
   );
@@ -893,9 +920,11 @@ export const App: React.FC = () => {
               onOpenCleanDialog={() => setIsCleanDialogOpen(true)}
               onOpenClearStagedDialog={() => setIsClearStagedDialogOpen(true)}
               onOpenApplyPromotions={() => setIsApplyPromotionsOpen(true)}
+              onOpenInventoryAdjustment={() => setIsInventoryAdjustmentOpen(true)}
               onOpenRossConnectSettings={() => setIsRossConnectSettingsOpen(true)}
               rossConnectConfigured={isRossConnectConfigured(rossConnectConfig)}
               lastPromotionSummary={lastPromotionSummary}
+              lastInventoryAdjustmentSummary={lastInventoryAdjustmentSummary}
             />
           )}
 
@@ -1070,6 +1099,15 @@ export const App: React.FC = () => {
             `[Promotions] ${res.message}`
           );
         }}
+      />
+      <InventoryAdjustmentDialog
+        open={isInventoryAdjustmentOpen}
+        onOpenChange={setIsInventoryAdjustmentOpen}
+        config={rossConnectConfig}
+        companyCode={dbConfig.companyCode}
+        onOpenSettings={() => setIsRossConnectSettingsOpen(true)}
+        onStart={handleInventoryAdjustmentStart}
+        onComplete={handleInventoryAdjustmentComplete}
       />
       <RossConnectSettingsDialog
         open={isRossConnectSettingsOpen}
