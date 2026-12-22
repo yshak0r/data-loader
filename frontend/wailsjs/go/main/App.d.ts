@@ -41,6 +41,8 @@ export function ExecuteCustomDDL(arg1:string):Promise<models.TableResult>;
 
 export function ExecuteDryRun(arg1:string):Promise<models.DryRunResult>;
 
+export function ExecuteInventoryAdjustmentV2(arg1:models.RossConnectConfig,arg2:models.InventoryAdjustmentRequest):Promise<models.InventoryAdjustmentResult>;
+
 export function ExecuteLoader(arg1:string):Promise<models.LoaderResult>;
 
 export function ExportData(arg1:string,arg2:string):Promise<string>;

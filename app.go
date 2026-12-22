@@ -348,6 +348,29 @@ func (a *App) DeactivatePromotions(cfg models.RossConnectConfig, req models.Appl
 }
 
 // ---------------------------------------------------------------------------
+// Ross Connect: Inventory Increase / Decrease V2
+// ---------------------------------------------------------------------------
+
+// ExecuteInventoryAdjustmentV2 calls RS_INCR_INVENTORY_V2 or
+// RS_DECR_INVENTORY_V2. It shares the inventory execution lock so it cannot
+// overlap a dry run or loader run.
+func (a *App) ExecuteInventoryAdjustmentV2(cfg models.RossConnectConfig, req models.InventoryAdjustmentRequest) *models.InventoryAdjustmentResult {
+	if !a.acquireExecLock("inventory") {
+		return &models.InventoryAdjustmentResult{
+			Outcome:   "error",
+			Message:   "An execution is already running for inventory. Please wait for it to complete.",
+			Direction: req.Direction,
+			Request:   req,
+			Lines:     []models.InventoryAdjustmentLine{},
+			Chars:     []models.InventoryAdjustmentChar{},
+			Messages:  []models.RossMessage{},
+		}
+	}
+	defer a.releaseExecLock("inventory")
+	return rossconnect.ExecuteInventoryAdjustmentV2(a.ctx, cfg, req)
+}
+
+// ---------------------------------------------------------------------------
 // Background promotion jobs. The SOAP call is fired in a goroutine and the
 // UI polls the KAS_TP_PROMO_JOB* tables, so a run can take hours: the
 // service keeps working on the server even if the HTTP call times out.

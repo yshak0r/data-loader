@@ -78,6 +78,10 @@ export function ExecuteDryRun(arg1) {
   return window['go']['main']['App']['ExecuteDryRun'](arg1);
 }
 
+export function ExecuteInventoryAdjustmentV2(arg1, arg2) {
+  return window['go']['main']['App']['ExecuteInventoryAdjustmentV2'](arg1, arg2);
+}
+
 export function ExecuteLoader(arg1) {
   return window['go']['main']['App']['ExecuteLoader'](arg1);
 }

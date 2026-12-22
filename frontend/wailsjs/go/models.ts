@@ -646,6 +646,198 @@ export namespace models {
 		    return a;
 		}
 	}
+	export class InventoryAdjustmentChar {
+	    sequenceLinkNumber: string;
+	    characteristicCode: string;
+	    characteristicText: string;
+	    characteristicNumeric: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new InventoryAdjustmentChar(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.sequenceLinkNumber = source["sequenceLinkNumber"];
+	        this.characteristicCode = source["characteristicCode"];
+	        this.characteristicText = source["characteristicText"];
+	        this.characteristicNumeric = source["characteristicNumeric"];
+	    }
+	}
+	export class InventoryAdjustmentControl {
+	    companyCode: string;
+	    movementCode: string;
+	    transNumber: string;
+	    movementDate: string;
+	    transactionDescription: string;
+	    costCenter: string;
+	    division: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new InventoryAdjustmentControl(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.companyCode = source["companyCode"];
+	        this.movementCode = source["movementCode"];
+	        this.transNumber = source["transNumber"];
+	        this.movementDate = source["movementDate"];
+	        this.transactionDescription = source["transactionDescription"];
+	        this.costCenter = source["costCenter"];
+	        this.division = source["division"];
+	    }
+	}
+	export class InventoryAdjustmentLine {
+	    sequenceLinkNumber: string;
+	    lineNumber: string;
+	    warehouse: string;
+	    partCode: string;
+	    icStatusCode: string;
+	    icLotNumber: string;
+	    binLocation: string;
+	    mhNumber: string;
+	    uom1: string;
+	    quantity1: string;
+	    uom2: string;
+	    quantity2: string;
+	    unitCost: string;
+	    creationDate: string;
+	    manufacturingDate: string;
+	    expiryDate: string;
+	    bestBeforeDate: string;
+	    icRetestDate: string;
+	    icVendorLotNumber: string;
+	    qualityDocNbr: string;
+	    creditCode: string;
+	    creditAcc: string;
+	    debitCode: string;
+	    debitAcc: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new InventoryAdjustmentLine(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.sequenceLinkNumber = source["sequenceLinkNumber"];
+	        this.lineNumber = source["lineNumber"];
+	        this.warehouse = source["warehouse"];
+	        this.partCode = source["partCode"];
+	        this.icStatusCode = source["icStatusCode"];
+	        this.icLotNumber = source["icLotNumber"];
+	        this.binLocation = source["binLocation"];
+	        this.mhNumber = source["mhNumber"];
+	        this.uom1 = source["uom1"];
+	        this.quantity1 = source["quantity1"];
+	        this.uom2 = source["uom2"];
+	        this.quantity2 = source["quantity2"];
+	        this.unitCost = source["unitCost"];
+	        this.creationDate = source["creationDate"];
+	        this.manufacturingDate = source["manufacturingDate"];
+	        this.expiryDate = source["expiryDate"];
+	        this.bestBeforeDate = source["bestBeforeDate"];
+	        this.icRetestDate = source["icRetestDate"];
+	        this.icVendorLotNumber = source["icVendorLotNumber"];
+	        this.qualityDocNbr = source["qualityDocNbr"];
+	        this.creditCode = source["creditCode"];
+	        this.creditAcc = source["creditAcc"];
+	        this.debitCode = source["debitCode"];
+	        this.debitAcc = source["debitAcc"];
+	    }
+	}
+	export class InventoryAdjustmentRequest {
+	    direction: string;
+	    control: InventoryAdjustmentControl;
+	    lines: InventoryAdjustmentLine[];
+	    chars: InventoryAdjustmentChar[];
+	
+	    static createFrom(source: any = {}) {
+	        return new InventoryAdjustmentRequest(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.direction = source["direction"];
+	        this.control = this.convertValues(source["control"], InventoryAdjustmentControl);
+	        this.lines = this.convertValues(source["lines"], InventoryAdjustmentLine);
+	        this.chars = this.convertValues(source["chars"], InventoryAdjustmentChar);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class InventoryAdjustmentResult {
+	    outcome: string;
+	    errorOccurred: string;
+	    message: string;
+	    direction: string;
+	    service: string;
+	    request: InventoryAdjustmentRequest;
+	    control?: InventoryAdjustmentControl;
+	    lines: InventoryAdjustmentLine[];
+	    chars: InventoryAdjustmentChar[];
+	    messages: RossMessage[];
+	    durationMs: number;
+	    startedAt: string;
+	    rawRequest: string;
+	    rawResponse: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new InventoryAdjustmentResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.outcome = source["outcome"];
+	        this.errorOccurred = source["errorOccurred"];
+	        this.message = source["message"];
+	        this.direction = source["direction"];
+	        this.service = source["service"];
+	        this.request = this.convertValues(source["request"], InventoryAdjustmentRequest);
+	        this.control = this.convertValues(source["control"], InventoryAdjustmentControl);
+	        this.lines = this.convertValues(source["lines"], InventoryAdjustmentLine);
+	        this.chars = this.convertValues(source["chars"], InventoryAdjustmentChar);
+	        this.messages = this.convertValues(source["messages"], RossMessage);
+	        this.durationMs = source["durationMs"];
+	        this.startedAt = source["startedAt"];
+	        this.rawRequest = source["rawRequest"];
+	        this.rawResponse = source["rawResponse"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class LicenseFileResult {
 	    canceled: boolean;
 	    filePath?: string;
