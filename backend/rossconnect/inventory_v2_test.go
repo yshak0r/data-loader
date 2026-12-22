@@ -63,6 +63,9 @@ func TestBuildIncrInventoryV2Method(t *testing.T) {
 	if line["SEQUENCE_LINK_NUMBER"] != "1" || line["PART_CODE"] != "PART-100" || line["QUANTITY_1"] != "10" {
 		t.Errorf("line = %+v", line)
 	}
+	if line["IC_LOT_NUMBER"] != "#" {
+		t.Errorf("IC_LOT_NUMBER = %q, want # when blank on increase", line["IC_LOT_NUMBER"])
+	}
 	if _, hasCredit := line["CREDIT_CODE"]; hasCredit {
 		t.Errorf("CREDIT_CODE must be omitted for user-defined increase movements")
 	}

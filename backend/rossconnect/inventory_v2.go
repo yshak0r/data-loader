@@ -118,13 +118,17 @@ func BuildInventoryAdjustmentV2Method(cfg models.RossConnectConfig, req models.I
 			if seq == "" {
 				seq = strconv.Itoa(i + 1)
 			}
+			lotNumber := strings.TrimSpace(l.IcLotNumber)
+			if lotNumber == "" {
+				lotNumber = "#"
+			}
 			lineRow := []Field{
 				{"SEQUENCE_LINK_NUMBER", seq},
 				{"LINE_NUMBER", strings.TrimSpace(l.LineNumber)},
 				{"WAREHOUSE", strings.TrimSpace(l.Warehouse)},
 				{"PART_CODE", strings.TrimSpace(l.PartCode)},
 				{"IC_STATUS_CODE", strings.TrimSpace(l.IcStatusCode)},
-				{"IC_LOT_NUMBER", strings.TrimSpace(l.IcLotNumber)},
+				{"IC_LOT_NUMBER", lotNumber},
 				{"BIN_LOCATION", strings.TrimSpace(l.BinLocation)},
 				{"MH_NUMBER", strings.TrimSpace(l.MhNumber)},
 				{"UOM_1", strings.TrimSpace(l.Uom1)},
