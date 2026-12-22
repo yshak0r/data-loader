@@ -26,7 +26,9 @@ SELECT
         X.R1_msg, X.R1b_msg, X.R1c_msg, X.R2a_msg, X.R2b_msg,
         X.R3a_msg, X.R3b_msg, X.R3c_msg, X.R3d_msg, X.R4_msg, X.R5_msg, X.R5b_msg,
         X.R6a_msg, X.R6b_msg,X.R6c_msg, X.R6d_msg, X.R7_msg, X.R8b_msg,
-        X.R9a_msg, X.R9b_msg, X.R9c_msg, X.R9d_msg
+        X.R9a_msg, X.R9b_msg, X.R9c_msg, X.R9d_msg,
+        X.R10a_msg, X.R10b_msg, X.R10c_msg, X.R10d_msg, X.R10e_msg, X.R10f_msg,
+        X.R11_msg
     ), 1, 2, ''), '') AS MSG
 INTO #R
 FROM (
@@ -40,6 +42,12 @@ FROM (
 ) K
 LEFT JOIN WAREHOUSE_CONTROLS WC ON WC.WAREHOUSE = K.WAREHOUSE AND WC.COMPANY_CODE = K.COMPANY_CODE
 LEFT JOIN PRODUCT_MASTER     PM ON PM.PART_CODE = K.PART_CODE AND PM.COMPANY_CODE = K.COMPANY_CODE
+-- one row per unit of measure, so this join cannot multiply rows
+LEFT JOIN (SELECT LTRIM(RTRIM(UNIT_OF_MEASURE)) AS UOM, MAX(IC_DECIMALS) AS IC_DECIMALS
+           FROM UNITS_OF_MEASURE
+           GROUP BY LTRIM(RTRIM(UNIT_OF_MEASURE))) UM ON UM.UOM = LTRIM(RTRIM(K.UOM_1))
+-- quantity as an exact number (NULL if blank or not numeric)
+CROSS APPLY (SELECT TRY_CAST(NULLIF(LTRIM(RTRIM(K.QTY_1)), '') AS DECIMAL(38,10)) AS QtyNum) Q
 CROSS APPLY (SELECT
     -- ---- RULE 1: Warehouse exists / active for part / IC_STATUS_CODE
     CASE WHEN WC.WAREHOUSE IS NULL
@@ -189,7 +197,42 @@ CROSS APPLY (SELECT
                        AND ISNULL(T.STATUS_FLAG, '') <> @POPULATED
                        AND T.BIN_LOCATION IS NOT NULL
                      ORDER BY T.BIN_LOCATION) d))
-         ELSE '' END AS R9d_msg
+         ELSE '' END AS R9d_msg,
+
+    -- ---- RULE 10: no lowercase letters (scanner does not support them)
+    -- BIN2 collation forces a case-sensitive comparison
+    CASE WHEN UPPER(K.DC_LICENSE_PLATE_ID) COLLATE Latin1_General_BIN2 <> K.DC_LICENSE_PLATE_ID COLLATE Latin1_General_BIN2
+         THEN CONCAT('; Lowercase not allowed in LPN: ', K.DC_LICENSE_PLATE_ID)
+         ELSE '' END AS R10a_msg,
+    CASE WHEN UPPER(K.IC_LOT_NUMBER) COLLATE Latin1_General_BIN2 <> K.IC_LOT_NUMBER COLLATE Latin1_General_BIN2
+         THEN CONCAT('; Lowercase not allowed in lot number: ', K.IC_LOT_NUMBER)
+         ELSE '' END AS R10b_msg,
+    CASE WHEN UPPER(K.PART_CODE) COLLATE Latin1_General_BIN2 <> K.PART_CODE COLLATE Latin1_General_BIN2
+         THEN CONCAT('; Lowercase not allowed in PART_CODE: ', K.PART_CODE)
+         ELSE '' END AS R10c_msg,
+    CASE WHEN UPPER(K.BIN_LOCATION) COLLATE Latin1_General_BIN2 <> K.BIN_LOCATION COLLATE Latin1_General_BIN2
+         THEN CONCAT('; Lowercase not allowed in BIN_LOCATION: ', K.BIN_LOCATION)
+         ELSE '' END AS R10d_msg,
+    CASE WHEN UPPER(K.WAREHOUSE) COLLATE Latin1_General_BIN2 <> K.WAREHOUSE COLLATE Latin1_General_BIN2
+         THEN CONCAT('; Lowercase not allowed in WAREHOUSE: ', K.WAREHOUSE)
+         ELSE '' END AS R10e_msg,
+    CASE WHEN UPPER(K.IC_STATUS_CODE) COLLATE Latin1_General_BIN2 <> K.IC_STATUS_CODE COLLATE Latin1_General_BIN2
+         THEN CONCAT('; Lowercase not allowed in IC_STATUS_CODE: ', K.IC_STATUS_CODE)
+         ELSE '' END AS R10f_msg,
+
+    -- ---- RULE 11: quantity decimal places must not exceed UNITS_OF_MEASURE.IC_DECIMALS
+    -- ROUND(..., 1) truncates, so trailing zeros (5.500 with 1 decimal) are accepted
+    CASE
+      WHEN NULLIF(LTRIM(RTRIM(K.QTY_1)), '') IS NULL OR NULLIF(LTRIM(RTRIM(K.UOM_1)), '') IS NULL
+           THEN ''
+      WHEN Q.QtyNum IS NULL
+           THEN CONCAT('; Quantity ', K.QTY_1, ' is not a valid number')
+      WHEN UM.IC_DECIMALS IS NULL
+           THEN CONCAT('; Decimal places not defined in UNITS_OF_MEASURE for unit ', K.UOM_1)
+      WHEN Q.QtyNum <> ROUND(Q.QtyNum, UM.IC_DECIMALS, 1)
+           THEN CONCAT('; Quantity ', K.QTY_1, ' exceeds the ', UM.IC_DECIMALS,
+                       ' decimal place(s) allowed for unit ', K.UOM_1)
+      ELSE '' END AS R11_msg
 ) X;
 
 -- Safety check: fails here if GEM_DBKEY is not unique (or is NULL)
@@ -226,6 +269,10 @@ FROM (
         ISNULL(SUM(CASE WHEN RS_MESSAGE_TEXT LIKE '%UOM_1%' THEN 1 ELSE 0 END), 0) AS r7,
         ISNULL(SUM(CASE WHEN RS_MESSAGE_TEXT LIKE '%Duplicate LPN%' THEN 1 ELSE 0 END), 0) AS r8,
         ISNULL(SUM(CASE WHEN RS_MESSAGE_TEXT LIKE '%DC_LICENSE_PLATE_ID%' THEN 1 ELSE 0 END), 0) AS r9,
+        ISNULL(SUM(CASE WHEN RS_MESSAGE_TEXT LIKE '%Lowercase not allowed%' THEN 1 ELSE 0 END), 0) AS r10,
+        ISNULL(SUM(CASE WHEN RS_MESSAGE_TEXT LIKE '%is not a valid number%'
+                          OR RS_MESSAGE_TEXT LIKE '%Decimal places not defined%'
+                          OR RS_MESSAGE_TEXT LIKE '%decimal place(s) allowed%' THEN 1 ELSE 0 END), 0) AS r11,
         COUNT(*) AS total_err
     FROM KAS_DC_LOADS
     WHERE STATUS_FLAG = 'E'
@@ -241,9 +288,11 @@ CROSS APPLY (VALUES
     (8,  'Rule 7 - UOM_1 matches appropriate UOM',                  C.r7),
     (9,  'Rule 8 - LPN already exists in inventory',                C.r8),
     (10,  'Rule 9 - DC_LICENSE_PLATE_ID checks',                     C.r9),
-    (11, 'Total rows with errors',                                  C.total_err),
-    (12, 'Total rows validated (passed)', (SELECT COUNT(*) FROM KAS_DC_LOADS WHERE STATUS_FLAG = 'V')),
-    (13, 'Rows skipped - already populated (not touched)', (SELECT COUNT(*) FROM KAS_DC_LOADS WHERE STATUS_FLAG = @POPULATED))
+    (11, 'Rule 10 - No lowercase letters',                          C.r10),
+    (12, 'Rule 11 - Quantity decimal places',                       C.r11),
+    (13, 'Total rows with errors',                                  C.total_err),
+    (14, 'Total rows validated (passed)', (SELECT COUNT(*) FROM KAS_DC_LOADS WHERE STATUS_FLAG = 'V')),
+    (15, 'Rows skipped - already populated (not touched)', (SELECT COUNT(*) FROM KAS_DC_LOADS WHERE STATUS_FLAG = @POPULATED))
 ) V (Sort_Order, Rule_Name, Error_Count)
 ORDER BY V.Sort_Order;
 
@@ -251,7 +300,7 @@ ORDER BY V.Sort_Order;
 -- FAILED ROWS for review
 -- ============================================================================
 SELECT K.COMPANY_CODE, K.WAREHOUSE, K.PART_CODE, K.IC_LOT_NUMBER, K.BIN_LOCATION,
-       K.BATCH_DATE, K.DC_LICENSE_PLATE_ID, K.UOM_1, K.IC_STATUS_CODE,
+       K.BATCH_DATE, K.DC_LICENSE_PLATE_ID, K.QTY_1, K.UOM_1, K.IC_STATUS_CODE,
        K.STATUS_FLAG, K.RS_MESSAGE_TEXT
 FROM KAS_DC_LOADS K
 WHERE K.STATUS_FLAG = 'E'
