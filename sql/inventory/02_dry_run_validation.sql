@@ -26,8 +26,8 @@ SELECT
         X.R1_msg, X.R1b_msg, X.R1c_msg, X.R2a_msg, X.R2b_msg,
         X.R3a_msg, X.R3b_msg, X.R3c_msg, X.R3d_msg, X.R4_msg, X.R5_msg, X.R5b_msg,
         X.R6a_msg, X.R6b_msg,X.R6c_msg, X.R6d_msg, X.R7_msg, X.R8b_msg,
-        X.R9a_msg, X.R9b_msg, X.R9c_msg, X.R9d_msg,
-        X.R10a_msg, X.R10b_msg, X.R10c_msg, X.R10d_msg, X.R10e_msg, X.R10f_msg,
+        X.R9a_msg, X.R9b_msg, X.R9c_msg, X.R9d_msg, X.R9e_msg,
+        X.R10a_msg, X.R10b_msg, X.R10c_msg, X.R10d_msg, X.R10e_msg, X.R10f_msg, X.R10g_msg,
         X.R11_msg
     ), 1, 2, ''), '') AS MSG
 INTO #R
@@ -199,6 +199,12 @@ CROSS APPLY (SELECT
                      ORDER BY T.BIN_LOCATION) d))
          ELSE '' END AS R9d_msg,
 
+    -- 9e: LPN not allowed when the warehouse does not use data capture
+    CASE WHEN ISNULL(WC.DATA_CAPTURE_IN_USE, 'N') <> 'Y'
+          AND NULLIF(LTRIM(RTRIM(K.DC_LICENSE_PLATE_ID)), '') IS NOT NULL
+         THEN '; DC_LICENSE_PLATE_ID not allowed: warehouse does not use data capture'
+         ELSE '' END AS R9e_msg,
+
     -- ---- RULE 10: no lowercase letters (scanner does not support them)
     -- BIN2 collation forces a case-sensitive comparison
     CASE WHEN UPPER(K.DC_LICENSE_PLATE_ID) COLLATE Latin1_General_BIN2 <> K.DC_LICENSE_PLATE_ID COLLATE Latin1_General_BIN2
@@ -219,6 +225,10 @@ CROSS APPLY (SELECT
     CASE WHEN UPPER(K.IC_STATUS_CODE) COLLATE Latin1_General_BIN2 <> K.IC_STATUS_CODE COLLATE Latin1_General_BIN2
          THEN CONCAT('; Lowercase not allowed in IC_STATUS_CODE: ', K.IC_STATUS_CODE)
          ELSE '' END AS R10f_msg,
+    -- worded 'unit of measure' (not 'UOM_1') so the Rule 7 summary LIKE '%UOM_1%' does not count it
+    CASE WHEN UPPER(K.UOM_1) COLLATE Latin1_General_BIN2 <> K.UOM_1 COLLATE Latin1_General_BIN2
+         THEN CONCAT('; Lowercase not allowed in unit of measure: ', K.UOM_1)
+         ELSE '' END AS R10g_msg,
 
     -- ---- RULE 11: quantity decimal places must not exceed UNITS_OF_MEASURE.IC_DECIMALS
     -- ROUND(..., 1) truncates, so trailing zeros (5.500 with 1 decimal) are accepted
@@ -256,7 +266,7 @@ SELECT V.Rule_Name, V.Error_Count
 FROM (
     SELECT
         ISNULL(SUM(CASE WHEN RS_MESSAGE_TEXT LIKE '%does not exist in WAREHOUSE_CONTROLS%'
-                          OR RS_MESSAGE_TEXT LIKE '%is not active in PRODUCT_WAREHOUSE%'
+                          OR RS_MESSAGE_TEXT LIKE '%PRODUCT_WAREHOUSE for part%is not active%'
                           OR RS_MESSAGE_TEXT LIKE '%IC_STATUS_CODE is required%' THEN 1 ELSE 0 END), 0) AS r1,
         ISNULL(SUM(CASE WHEN RS_MESSAGE_TEXT LIKE '%Part code%' THEN 1 ELSE 0 END), 0) AS r2,
         ISNULL(SUM(CASE WHEN RS_MESSAGE_TEXT LIKE '%Bin location%' THEN 1 ELSE 0 END), 0) AS r3,

@@ -23,6 +23,9 @@
 --     NOT checked (by request): shipping date before order date (15b); the same part on several lines,
 --     including identical lines (Rule 11 disabled)
 --   * order groups that already contain processed rows
+--   * Rule 16: no lowercase letters in WAREHOUSE / PART_CODE / UNIT_SALES / DELIVERY_ADDRESS_CODE
+--     (scanner does not support lowercase)
+--   * Rule 17: QUANTITY decimal places must not exceed UNITS_OF_MEASURE.IC_DECIMALS of the sales unit
 --   * company exists and has an SO numbering row (SOP_TRANSACTION_TYPES)
 --   * order-level result: if any line of an order group fails, every line of
 --     that group is marked as an error (an order is only ever loaded whole)
@@ -144,7 +147,9 @@ SELECT
         X.R12_msg,
         X.R14a_msg, X.R14b_msg, X.R14c_msg, X.R14d_msg, X.R14e_msg, X.R14f_msg, X.R14g_msg, X.R14h_msg, X.R14i_msg, X.R14j_msg,
         X.R14k_msg, X.R14l_msg,
-        X.R15a_msg, X.R15c_msg, X.R15d_msg, X.R15e_msg
+        X.R15a_msg, X.R15c_msg, X.R15d_msg, X.R15e_msg,
+        X.R16a_msg, X.R16b_msg, X.R16c_msg, X.R16d_msg,
+        X.R17_msg
     ), 1, 2, ''), '') AS MSG,
     -- one flag per rule, so the summary does not depend on message text
     CASE WHEN CONCAT(X.R1a_msg, X.R1b_msg, X.R1c_msg, X.R1d_msg, X.R1e_msg, X.R1f_msg,
@@ -162,6 +167,8 @@ SELECT
     CASE WHEN X.R12_msg <> '' THEN 1 ELSE 0 END AS F12,
     CASE WHEN CONCAT(X.R14a_msg, X.R14b_msg, X.R14c_msg, X.R14d_msg, X.R14e_msg, X.R14f_msg, X.R14g_msg, X.R14h_msg, X.R14i_msg, X.R14j_msg, X.R14k_msg, X.R14l_msg) <> '' THEN 1 ELSE 0 END AS F14,
     CASE WHEN CONCAT(X.R15a_msg, X.R15c_msg, X.R15d_msg, X.R15e_msg) <> '' THEN 1 ELSE 0 END AS F15,
+    CASE WHEN CONCAT(X.R16a_msg, X.R16b_msg, X.R16c_msg, X.R16d_msg) <> '' THEN 1 ELSE 0 END AS F16,
+    CASE WHEN X.R17_msg <> '' THEN 1 ELSE 0 END AS F17,
     CAST(0 AS INT) AS F13
 INTO #R
 FROM K0 K
@@ -189,6 +196,13 @@ LEFT JOIN FIN.COST_CENTERS CCT
  AND CCT.COST_CENTER  = SOT.COST_CENTER
 LEFT JOIN PROCGRP P
   ON P.GROUP_KEY = K.GROUP_KEY
+-- one row per unit of measure, so this join cannot multiply rows (Rule 17)
+LEFT JOIN (SELECT LTRIM(RTRIM(UNIT_OF_MEASURE)) AS UOM, MAX(IC_DECIMALS) AS IC_DECIMALS
+           FROM FIN.UNITS_OF_MEASURE
+           GROUP BY LTRIM(RTRIM(UNIT_OF_MEASURE))) UM
+  ON UM.UOM = LTRIM(RTRIM(K.PM_UNIT_SALES))
+-- quantity as an exact number (NULL if not numeric)
+CROSS APPLY (SELECT TRY_CAST(K.QUANTITY AS DECIMAL(38,10)) AS QtyNum) Q
 -- Potent non-packaged only: formula conversion rows that start at the sales unit
 OUTER APPLY (
     SELECT COUNT(*) AS N_FORMULA
@@ -583,7 +597,34 @@ CROSS APPLY (SELECT
          THEN CONCAT('; SOP_SHIPPING_TERMS_CODE is longer than ', @SST_MAX, ' characters') ELSE '' END AS R15d_msg,
     CASE WHEN @TPC_MAX IS NOT NULL
           AND LEN(LTRIM(RTRIM(K.TP_PRICING_CODE))) > @TPC_MAX
-         THEN CONCAT('; TP_PRICING_CODE is longer than ', @TPC_MAX, ' characters') ELSE '' END AS R15e_msg
+         THEN CONCAT('; TP_PRICING_CODE is longer than ', @TPC_MAX, ' characters') ELSE '' END AS R15e_msg,
+
+    -- ---- RULE 16: no lowercase letters (the scanner does not support them)
+    -- BIN2 collation forces a case-sensitive comparison (UPPER(x) differs from x only if x has lowercase)
+    CASE WHEN UPPER(K.WAREHOUSE) COLLATE Latin1_General_BIN2 <> K.WAREHOUSE COLLATE Latin1_General_BIN2
+         THEN CONCAT('; Lowercase not allowed in WAREHOUSE: ', K.WAREHOUSE) ELSE '' END AS R16a_msg,
+    CASE WHEN UPPER(K.PART_CODE) COLLATE Latin1_General_BIN2 <> K.PART_CODE COLLATE Latin1_General_BIN2
+         THEN CONCAT('; Lowercase not allowed in PART_CODE: ', K.PART_CODE) ELSE '' END AS R16b_msg,
+    CASE WHEN UPPER(K.UNIT_SALES) COLLATE Latin1_General_BIN2 <> K.UNIT_SALES COLLATE Latin1_General_BIN2
+         THEN CONCAT('; Lowercase not allowed in UNIT_SALES: ', K.UNIT_SALES) ELSE '' END AS R16c_msg,
+    CASE WHEN UPPER(K.DELIVERY_ADDRESS_CODE) COLLATE Latin1_General_BIN2 <> K.DELIVERY_ADDRESS_CODE COLLATE Latin1_General_BIN2
+         THEN CONCAT('; Lowercase not allowed in DELIVERY_ADDRESS_CODE: ', K.DELIVERY_ADDRESS_CODE) ELSE '' END AS R16d_msg,
+
+    -- ---- RULE 17: QUANTITY decimal places must not exceed UNITS_OF_MEASURE.IC_DECIMALS of the sales unit
+    -- (the quantity is entered in PRODUCT_MASTER.UNIT_SALES; Rule 14j forces the staging unit to match it)
+    -- ROUND(..., 1) truncates, so trailing zeros (5.500 with 1 decimal) are accepted.
+    -- A missing unit is already reported by Rule 8c, so it is skipped here.
+    CASE
+      WHEN K.QUANTITY IS NULL OR K.PM_PART_CODE IS NULL THEN ''
+      WHEN Q.QtyNum IS NULL
+           THEN CONCAT('; QUANTITY ', K.QUANTITY, ' is not a valid number')
+      WHEN UM.UOM IS NULL THEN ''
+      WHEN UM.IC_DECIMALS IS NULL
+           THEN CONCAT('; Decimal places not defined in UNITS_OF_MEASURE for unit ', K.PM_UNIT_SALES)
+      WHEN Q.QtyNum <> ROUND(Q.QtyNum, UM.IC_DECIMALS, 1)
+           THEN CONCAT('; QUANTITY ', K.QUANTITY, ' exceeds the ', UM.IC_DECIMALS,
+                       ' decimal place(s) allowed for unit ', K.PM_UNIT_SALES)
+      ELSE '' END AS R17_msg
 ) X;
 
 -- Safety check: fails here if ID is not unique (or is NULL)
@@ -854,6 +895,7 @@ FROM (
         ISNULL(SUM(F7), 0)  AS r7,  ISNULL(SUM(F8), 0)  AS r8,  ISNULL(SUM(F9), 0)  AS r9,
         ISNULL(SUM(F11), 0) AS r11, ISNULL(SUM(F12), 0) AS r12,
         ISNULL(SUM(F13), 0) AS r13, ISNULL(SUM(F14), 0) AS r14, ISNULL(SUM(F15), 0) AS r15,
+        ISNULL(SUM(F16), 0) AS r16, ISNULL(SUM(F17), 0) AS r17,
         ISNULL(SUM(CASE WHEN MSG IS NOT NULL THEN 1 ELSE 0 END), 0) AS total_err
     FROM #R
 ) C
@@ -872,9 +914,11 @@ CROSS APPLY (VALUES
     (13, 'Rule 13 - Clean line in an order group with a failed line', C.r13),
     (14, 'Rule 14 - Potent / packaged: unit + conversion derivable',  C.r14),
     (15, 'Rule 15 - Ship date vs delivery / terms code / pricing code', C.r15),
-    (16, 'Total rows with errors',                                   C.total_err),
-    (17, 'Total rows validated (passed)',   (SELECT COUNT(*) FROM FIN.KAS_SO_LOADS WHERE STATUS_FLAG = 'V')),
-    (18, 'Total rows already processed',    (SELECT COUNT(*) FROM FIN.KAS_SO_LOADS WHERE STATUS_FLAG = 'P'))
+    (16, 'Rule 16 - No lowercase letters',                         C.r16),
+    (17, 'Rule 17 - QUANTITY decimal places vs IC_DECIMALS',        C.r17),
+    (18, 'Total rows with errors',                                   C.total_err),
+    (19, 'Total rows validated (passed)',   (SELECT COUNT(*) FROM FIN.KAS_SO_LOADS WHERE STATUS_FLAG = 'V')),
+    (20, 'Total rows already processed',    (SELECT COUNT(*) FROM FIN.KAS_SO_LOADS WHERE STATUS_FLAG = 'P'))
 ) V (Sort_Order, Rule_Name, Error_Count)
 ORDER BY V.Sort_Order;
 
@@ -885,7 +929,7 @@ SELECT K.ID, K.COMPANY_CODE, K.DIVISION, K.CUSTOMER_NUMBER,
        K.DELIVERY_ADDRESS_CODE, K.CUSTOMER_REFERENCE, K.ORDER_DATE,
        K.SYS_DELIVERY_DATE, K.SYS_SHIPPING_DATE, K.SOP_SHIPPING_TERMS_CODE, K.TP_PRICING_CODE,
        K.WAREHOUSE, K.PART_CODE,
-       K.QUANTITY, K.SALES_PRICE, K.FREIGHT,
+       K.QUANTITY, K.UNIT_SALES, K.SALES_PRICE, K.FREIGHT,
        K.STATUS_FLAG, K.RS_MESSAGE_TEXT
 FROM FIN.KAS_SO_LOADS K
 WHERE K.STATUS_FLAG = 'E'
