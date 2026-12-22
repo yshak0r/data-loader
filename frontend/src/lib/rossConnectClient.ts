@@ -3,6 +3,8 @@ import { models } from '@/../wailsjs/go/models';
 import {
   ApplyPromotionsRequest,
   ApplyPromotionsResult,
+  InventoryAdjustmentRequest,
+  InventoryAdjustmentResult,
   PromotionJob,
   PromotionListItem,
   RossConnectConfig,
@@ -188,6 +190,42 @@ export const rossConnectClient = {
   async listPromotions(companyCode: string, search: string): Promise<PromotionListItem[]> {
     const res = await App.ListPromotions(companyCode, search);
     return (res ?? []) as PromotionListItem[];
+  },
+
+  async executeInventoryAdjustmentV2(
+    cfg: RossConnectConfig,
+    req: InventoryAdjustmentRequest
+  ): Promise<InventoryAdjustmentResult> {
+    try {
+      const res = await App.ExecuteInventoryAdjustmentV2(
+        models.RossConnectConfig.createFrom(cfg),
+        models.InventoryAdjustmentRequest.createFrom(req)
+      );
+      const r = res as unknown as InventoryAdjustmentResult;
+      return {
+        ...r,
+        lines: r.lines ?? [],
+        chars: r.chars ?? [],
+        messages: r.messages ?? [],
+      };
+    } catch (err: any) {
+      return {
+        outcome: 'error',
+        errorOccurred: '',
+        message: err?.message || String(err),
+        direction: req.direction,
+        service: req.direction === 'DECREASE' ? 'RS_DECR_INVENTORY_V2' : 'RS_INCR_INVENTORY_V2',
+        request: req,
+        control: null,
+        lines: [],
+        chars: [],
+        messages: [],
+        durationMs: 0,
+        startedAt: new Date().toISOString(),
+        rawRequest: '',
+        rawResponse: '',
+      };
+    }
   },
 };
 

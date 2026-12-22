@@ -480,3 +480,78 @@ export interface PromotionJob {
   result: ApplyPromotionsResult | null;
   lastMessageNo: number;
 }
+
+// ---------------------------------------------------------------------------
+// Ross Connect: Inventory Increase / Decrease V2 (RS_INCR_INVENTORY_V2 / RS_DECR_INVENTORY_V2)
+// ---------------------------------------------------------------------------
+
+export type InventoryAdjustmentDirection = 'INCREASE' | 'DECREASE';
+
+export interface InventoryAdjustmentControl {
+  companyCode: string;
+  movementCode: string;
+  transNumber: string;
+  movementDate: string;
+  transactionDescription: string;
+  costCenter: string;
+  division: string;
+}
+
+export interface InventoryAdjustmentLine {
+  sequenceLinkNumber: string;
+  lineNumber: string;
+  warehouse: string;
+  partCode: string;
+  icStatusCode: string;
+  icLotNumber: string;
+  binLocation: string;
+  mhNumber: string;
+  uom1: string;
+  quantity1: string;
+  uom2: string;
+  quantity2: string;
+  unitCost: string;
+  creationDate: string;
+  manufacturingDate: string;
+  expiryDate: string;
+  bestBeforeDate: string;
+  icRetestDate: string;
+  icVendorLotNumber: string;
+  qualityDocNbr: string;
+  creditCode: string;
+  creditAcc: string;
+  debitCode: string;
+  debitAcc: string;
+}
+
+export interface InventoryAdjustmentChar {
+  sequenceLinkNumber: string;
+  characteristicCode: string;
+  characteristicText: string;
+  characteristicNumeric: string;
+}
+
+export interface InventoryAdjustmentRequest {
+  direction: InventoryAdjustmentDirection;
+  control: InventoryAdjustmentControl;
+  lines: InventoryAdjustmentLine[];
+  chars: InventoryAdjustmentChar[];
+}
+
+export interface InventoryAdjustmentResult {
+  outcome: PromotionOutcome;
+  errorOccurred: string;
+  message: string;
+  direction: InventoryAdjustmentDirection | string;
+  service: string;
+  request: InventoryAdjustmentRequest;
+  control: InventoryAdjustmentControl | null;
+  lines: InventoryAdjustmentLine[];
+  chars: InventoryAdjustmentChar[];
+  messages: RossMessage[];
+  durationMs: number;
+  startedAt: string;
+  rawRequest: string;
+  rawResponse: string;
+}
+
