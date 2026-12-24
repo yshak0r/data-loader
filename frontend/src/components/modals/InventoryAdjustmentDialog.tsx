@@ -23,6 +23,7 @@ import {
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Label } from '../ui/label';
+import { DatePicker } from '../ui/date-picker';
 import {
   InventoryAdjustmentControl,
   InventoryAdjustmentDirection,
@@ -301,12 +302,12 @@ export const InventoryAdjustmentDialog: React.FC<InventoryAdjustmentDialogProps>
               </div>
               <div>
                 <Label className="text-[11px]">Movement Date</Label>
-                <Input
+                <DatePicker
                   value={control.movementDate}
-                  onChange={(e) => setControl({ ...control, movementDate: e.target.value })}
-                  placeholder="YYYY-MM-DD"
+                  onChange={(movementDate) => setControl({ ...control, movementDate })}
+                  placeholder="DD-MMM-YYYY"
                   disabled={running}
-                  className="h-8 text-xs mt-1 font-mono"
+                  className="mt-1"
                 />
               </div>
               <div>
