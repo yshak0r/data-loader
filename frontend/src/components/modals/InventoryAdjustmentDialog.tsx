@@ -435,9 +435,9 @@ export const InventoryAdjustmentDialog: React.FC<InventoryAdjustmentDialogProps>
                         <Input
                           value={line.icLotNumber}
                           onChange={(e) => updateLine(idx, { icLotNumber: e.target.value })}
-                          placeholder={direction === 'INCREASE' ? 'Blank -> # (auto)' : 'Optional'}
+                          placeholder="Optional"
                           disabled={running}
-                          className="h-7 text-xs font-mono w-32"
+                          className="h-7 text-xs font-mono w-28"
                         />
                       </td>
                       <td className="py-1.5 pr-2">
