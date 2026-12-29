@@ -3,6 +3,11 @@ import { models } from '@/../wailsjs/go/models';
 import {
   ApplyPromotionsRequest,
   ApplyPromotionsResult,
+  DcInventoryWsBatchResult,
+  DcInventoryWsCsvResult,
+  DcInventoryWsRow,
+  DcInventoryWsRowValidation,
+  InventoryAdjustmentDirection,
   InventoryAdjustmentRequest,
   InventoryAdjustmentResult,
   PromotionJob,
@@ -227,7 +232,123 @@ export const rossConnectClient = {
       };
     }
   },
+
+  async selectAndParseDcInventoryWsCsv(): Promise<DcInventoryWsCsvResult> {
+    const res = await App.SelectAndParseDcInventoryWsCsv();
+    return {
+      canceled: res.canceled,
+      fileName: res.fileName,
+      rows: (res.rows ?? []) as unknown as DcInventoryWsRow[],
+    };
+  },
+
+  async validateDcInventoryWsBatch(
+    direction: InventoryAdjustmentDirection,
+    defaultCompanyCode: string,
+    rows: DcInventoryWsRow[]
+  ): Promise<DcInventoryWsRowValidation[]> {
+    const res = await App.ValidateDcInventoryWsBatch(
+      direction,
+      defaultCompanyCode,
+      rows.map((r) => models.DcInventoryWsRow.createFrom(r))
+    );
+    return (res ?? []).map((v) => ({
+      rowIndex: v.rowIndex,
+      valid: v.valid,
+      errors: v.errors ?? [],
+      warnings: v.warnings ?? [],
+    }));
+  },
+
+  async executeDcInventoryWsBatch(
+    cfg: RossConnectConfig,
+    direction: InventoryAdjustmentDirection,
+    rows: DcInventoryWsRow[]
+  ): Promise<DcInventoryWsBatchResult> {
+    const res = await App.ExecuteDcInventoryWsBatch(
+      models.RossConnectConfig.createFrom(cfg),
+      direction,
+      rows.map((r) => models.DcInventoryWsRow.createFrom(r))
+    );
+    const r = res as unknown as DcInventoryWsBatchResult;
+    return {
+      ...r,
+      rows: (r.rows ?? []).map((row) => ({
+        ...row,
+        messages: row.messages ?? [],
+      })),
+    };
+  },
+
+  cancelDcInventoryWsBatch(): Promise<void> {
+    return App.CancelDcInventoryWsBatch();
+  },
 };
+
+export function dcInventoryWsTemplateCsv(): string {
+  return [
+    [
+      'COMPANY_CODE',
+      'DIVISION',
+      'WAREHOUSE',
+      'MOVEMENT_CODE',
+      'PART_CODE',
+      'IC_LOT_NUMBER',
+      'DC_LICENSE_PLATE_ID',
+      'BIN_LOCATION',
+      'MANUFACTURING_DATE',
+      'UOM_1',
+      'QUANTITY_1',
+      'UOM_2',
+      'QUANTITY_2',
+    ].join(','),
+    ['', '', '12', '', 'P100878', '', '', '08FULL', '22-DEC-2026', 'EA', '10', '', ''].join(','),
+  ].join('\n');
+}
+
+export function dcInventoryWsResultsToCsv(result: DcInventoryWsBatchResult): string {
+  const esc = (v: unknown) => {
+    const s = String(v ?? '');
+    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const header = [
+    'Row',
+    'Status',
+    'Warehouse',
+    'Movement',
+    'Part Code',
+    'Input Lot',
+    'Result Lot',
+    'Input LPN',
+    'Result LPN',
+    'Bin',
+    'Mfg Date',
+    'UOM 1',
+    'Qty 1',
+    'Message',
+  ];
+  const lines = result.rows.map((r) =>
+    [
+      r.rowIndex + 1,
+      r.outcome.toUpperCase(),
+      r.input.warehouse,
+      r.input.movementCode,
+      r.input.partCode,
+      r.input.icLotNumber,
+      r.returnedRow?.icLotNumber ?? '',
+      r.input.dcLicensePlateId,
+      r.returnedRow?.dcLicensePlateId ?? '',
+      r.returnedRow?.binLocation || r.input.binLocation,
+      r.input.manufacturingDate,
+      r.input.uom1,
+      r.input.quantity1,
+      r.message,
+    ]
+      .map(esc)
+      .join(',')
+  );
+  return [header.join(','), ...lines].join('\n');
+}
 
 /** CSV export of the per-promotion results. */
 export function promotionResultsToCsv(result: ApplyPromotionsResult): string {

@@ -423,6 +423,63 @@ export interface ApplyPromotionsResult {
   rawResponse: string;
 }
 
+// ---------------------------------------------------------------------------
+// DC Inventory Adjustments (Batch Import, Validate, Apply)
+// ---------------------------------------------------------------------------
+
+export interface DcInventoryWsRow {
+  companyCode: string;
+  division: string;
+  warehouse: string;
+  movementCode: string;
+  partCode: string;
+  icLotNumber: string;
+  dcLicensePlateId: string;
+  binLocation: string;
+  manufacturingDate: string;
+  uom1: string;
+  quantity1: string;
+  uom2: string;
+  quantity2: string;
+}
+
+export interface DcInventoryWsRowValidation {
+  rowIndex: number;
+  valid: boolean;
+  errors: string[];
+  warnings: string[];
+}
+
+export interface DcInventoryWsRowResult {
+  rowIndex: number;
+  input: DcInventoryWsRow;
+  returnedRow: DcInventoryWsRow | null;
+  outcome: 'info' | 'warn' | 'fatal' | 'error' | 'skipped' | string;
+  message: string;
+  messages: RossMessage[];
+  durationMs: number;
+  rawRequest: string;
+  rawResponse: string;
+}
+
+export interface DcInventoryWsBatchResult {
+  direction: InventoryAdjustmentDirection | string;
+  total: number;
+  succeeded: number;
+  failed: number;
+  skipped: number;
+  cancelled: boolean;
+  durationMs: number;
+  startedAt: string;
+  rows: DcInventoryWsRowResult[];
+}
+
+export interface DcInventoryWsCsvResult {
+  canceled: boolean;
+  fileName: string;
+  rows: DcInventoryWsRow[];
+}
+
 export interface PromotionListItem {
   programId: string;
   promotionCode: string;
@@ -553,5 +610,62 @@ export interface InventoryAdjustmentResult {
   startedAt: string;
   rawRequest: string;
   rawResponse: string;
+}
+
+// ---------------------------------------------------------------------------
+// DC Inventory Adjustments (Batch Import, Validate, Apply)
+// ---------------------------------------------------------------------------
+
+export interface DcInventoryWsRow {
+  companyCode: string;
+  division: string;
+  warehouse: string;
+  movementCode: string;
+  partCode: string;
+  icLotNumber: string;
+  dcLicensePlateId: string;
+  binLocation: string;
+  manufacturingDate: string;
+  uom1: string;
+  quantity1: string;
+  uom2: string;
+  quantity2: string;
+}
+
+export interface DcInventoryWsRowValidation {
+  rowIndex: number;
+  valid: boolean;
+  errors: string[];
+  warnings: string[];
+}
+
+export interface DcInventoryWsRowResult {
+  rowIndex: number;
+  input: DcInventoryWsRow;
+  returnedRow: DcInventoryWsRow | null;
+  outcome: 'info' | 'warn' | 'fatal' | 'error' | 'skipped' | string;
+  message: string;
+  messages: RossMessage[];
+  durationMs: number;
+  rawRequest: string;
+  rawResponse: string;
+}
+
+export interface DcInventoryWsBatchResult {
+  direction: InventoryAdjustmentDirection | string;
+  total: number;
+  succeeded: number;
+  failed: number;
+  skipped: number;
+  cancelled: boolean;
+  durationMs: number;
+  startedAt: string;
+  rows: DcInventoryWsRowResult[];
+}
+
+export interface DcInventoryWsCsvResult {
+  canceled: boolean;
+  fileName: string;
+  rows: DcInventoryWsRow[];
 }
 
