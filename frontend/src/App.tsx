@@ -29,8 +29,7 @@ import {
   RossConnectConfig,
   ApplyPromotionsRequest,
   ApplyPromotionsResult,
-  InventoryAdjustmentRequest,
-  InventoryAdjustmentResult,
+  DcInventoryWsBatchResult,
 } from '@/types/dcloader';
 import { loadRossConnectConfig, saveRossConnectConfig, isRossConnectConfigured } from '@/lib/rossConnectClient';
 import { LicenseStatus } from '@/types/security';
@@ -475,24 +474,14 @@ export const App: React.FC = () => {
     [addExecutionLog]
   );
 
-  const handleInventoryAdjustmentStart = useCallback(
-    (req: InventoryAdjustmentRequest) => {
-      addExecutionLog(
-        'inventory',
-        'info',
-        `[Inventory V2] ${req.direction} started - company ${req.control.companyCode}, movement ${req.control.movementCode}, ${req.lines.length} line(s)`
-      );
-    },
-    [addExecutionLog]
-  );
-
   const handleInventoryAdjustmentComplete = useCallback(
-    (res: InventoryAdjustmentResult) => {
+    (res: DcInventoryWsBatchResult) => {
       const level: ExecutionLogEntry['level'] =
-        res.outcome === 'info' ? 'success' : res.outcome === 'warn' ? 'warn' : 'error';
-      addExecutionLog('inventory', level, `[Inventory V2] ${res.message} (${(res.durationMs / 1000).toFixed(1)} s)`);
+        res.failed === 0 && !res.cancelled ? 'success' : res.succeeded > 0 ? 'warn' : 'error';
+      const summary = `${res.direction} completed: ${res.succeeded} succeeded, ${res.failed} failed`;
+      addExecutionLog('inventory', level, `[Inventory Adjustment] ${summary} (${(res.durationMs / 1000).toFixed(1)} s)`);
       const when = new Date().toLocaleTimeString();
-      setLastInventoryAdjustmentSummary(`${res.direction} at ${when} - ${res.outcome.toUpperCase()}: ${res.message}`);
+      setLastInventoryAdjustmentSummary(`${summary} at ${when}`);
     },
     [addExecutionLog]
   );
@@ -1106,7 +1095,6 @@ export const App: React.FC = () => {
         config={rossConnectConfig}
         companyCode={dbConfig.companyCode}
         onOpenSettings={() => setIsRossConnectSettingsOpen(true)}
-        onStart={handleInventoryAdjustmentStart}
         onComplete={handleInventoryAdjustmentComplete}
       />
       <RossConnectSettingsDialog

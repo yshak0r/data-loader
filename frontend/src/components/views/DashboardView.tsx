@@ -419,16 +419,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <div className="flex items-center justify-between p-3 rounded-lg bg-sky-500/5 border border-sky-500/20">
                 <div>
                   <p className="text-xs font-medium text-foreground flex items-center gap-1.5">
-                    <ArrowUpDown className="w-3.5 h-3.5 text-sky-500" /> 3. Inventory Increase / Decrease V2 (Ross Connect)
+                    <ArrowUpDown className="w-3.5 h-3.5 text-sky-500" /> 3. Inventory Adjustment (Increase / Decrease)
                   </p>
                   <p className="text-[11px] text-muted-foreground">
-                    Post inventory adjustments via <span className="font-mono text-foreground">RS_INCR_INVENTORY_V2</span> / <span className="font-mono text-foreground">RS_DECR_INVENTORY_V2</span>.
+                    Import a CSV batch or enter rows manually, validate, and apply inventory adjustments.
                   </p>
                   {lastInventoryAdjustmentSummary && (
                     <p className="text-[11px] text-sky-700 dark:text-sky-300 mt-0.5">Last run: {lastInventoryAdjustmentSummary}</p>
                   )}
                   {!rossConnectConfigured && (
-                    <p className="text-[11px] text-amber-600 dark:text-amber-400 mt-0.5">Ross Connect is not configured.</p>
+                    <p className="text-[11px] text-amber-600 dark:text-amber-400 mt-0.5">Connection settings are not configured.</p>
                   )}
                 </div>
                 <div className="flex items-center gap-1 shrink-0 ml-3">

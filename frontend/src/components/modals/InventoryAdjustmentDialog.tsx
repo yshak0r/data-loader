@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowUpDown,
   Plus,
@@ -8,8 +8,11 @@ import {
   AlertTriangle,
   CheckCircle2,
   XCircle,
-  ChevronDown,
-  ChevronRight,
+  Upload,
+  Download,
+  ShieldCheck,
+  Square,
+  RotateCcw,
   Settings,
 } from 'lucide-react';
 import {
@@ -22,17 +25,22 @@ import {
 } from '../ui/dialog';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
-import { Label } from '../ui/label';
 import { DatePicker } from '../ui/date-picker';
 import {
-  InventoryAdjustmentControl,
+  DcInventoryWsBatchResult,
+  DcInventoryWsRow,
+  DcInventoryWsRowResult,
+  DcInventoryWsRowValidation,
   InventoryAdjustmentDirection,
-  InventoryAdjustmentLine,
-  InventoryAdjustmentRequest,
-  InventoryAdjustmentResult,
   RossConnectConfig,
 } from '../../types/dcloader';
-import { isRossConnectConfigured, rossConnectClient } from '../../lib/rossConnectClient';
+import {
+  dcInventoryWsResultsToCsv,
+  dcInventoryWsTemplateCsv,
+  isRossConnectConfigured,
+  rossConnectClient,
+} from '../../lib/rossConnectClient';
+import { EventsOff, EventsOn } from '../../../wailsjs/runtime/runtime';
 
 interface InventoryAdjustmentDialogProps {
   open: boolean;
@@ -40,60 +48,35 @@ interface InventoryAdjustmentDialogProps {
   config: RossConnectConfig;
   companyCode: string;
   onOpenSettings: () => void;
-  onStart?: (req: InventoryAdjustmentRequest) => void;
-  onComplete?: (result: InventoryAdjustmentResult) => void;
+  onComplete?: (result: DcInventoryWsBatchResult) => void;
 }
 
-const OUTCOME_STYLES: Record<string, { cls: string; icon: React.ReactNode; label: string }> = {
-  info: {
-    cls: 'bg-emerald-500/10 border-emerald-500/30 text-emerald-800 dark:text-emerald-300',
-    icon: <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />,
-    label: 'Completed',
-  },
-  warn: {
-    cls: 'bg-amber-500/10 border-amber-500/30 text-amber-800 dark:text-amber-300',
-    icon: <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />,
-    label: 'Completed with warnings',
-  },
-  fatal: {
-    cls: 'bg-rose-500/10 border-rose-500/30 text-rose-800 dark:text-rose-300',
-    icon: <XCircle className="w-4 h-4 shrink-0 mt-0.5" />,
-    label: 'Ross reported an error',
-  },
-  error: {
-    cls: 'bg-rose-500/10 border-rose-500/30 text-rose-800 dark:text-rose-300',
-    icon: <XCircle className="w-4 h-4 shrink-0 mt-0.5" />,
-    label: 'Call failed',
-  },
-};
-
-function emptyLine(seq: number): InventoryAdjustmentLine {
+function emptyRow(): DcInventoryWsRow {
   return {
-    sequenceLinkNumber: String(seq),
-    lineNumber: '',
+    companyCode: '',
+    division: '',
     warehouse: '',
+    movementCode: '',
     partCode: '',
-    icStatusCode: 'QOH',
     icLotNumber: '',
+    dcLicensePlateId: '',
     binLocation: '',
-    mhNumber: '',
+    manufacturingDate: '',
     uom1: '',
     quantity1: '',
     uom2: '',
     quantity2: '',
-    unitCost: '',
-    creationDate: '',
-    manufacturingDate: '',
-    expiryDate: '',
-    bestBeforeDate: '',
-    icRetestDate: '',
-    icVendorLotNumber: '',
-    qualityDocNbr: '',
-    creditCode: '',
-    creditAcc: '',
-    debitCode: '',
-    debitAcc: '',
   };
+}
+
+function downloadCsv(filename: string, content: string) {
+  const blob = new Blob([content], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
 }
 
 export const InventoryAdjustmentDialog: React.FC<InventoryAdjustmentDialogProps> = ({
@@ -102,107 +85,160 @@ export const InventoryAdjustmentDialog: React.FC<InventoryAdjustmentDialogProps>
   config,
   companyCode,
   onOpenSettings,
-  onStart,
   onComplete,
 }) => {
   const [direction, setDirection] = useState<InventoryAdjustmentDirection>('INCREASE');
-  const [control, setControl] = useState<InventoryAdjustmentControl>({
-    companyCode,
-    movementCode: 'ADDQTY',
-    transNumber: '',
-    movementDate: '',
-    transactionDescription: '',
-    costCenter: '',
-    division: '',
-  });
-  const [lines, setLines] = useState<InventoryAdjustmentLine[]>([emptyLine(1)]);
+  const [rows, setRows] = useState<DcInventoryWsRow[]>([emptyRow()]);
+  const [fileName, setFileName] = useState<string>('');
+  const [importError, setImportError] = useState<string>('');
+
+  const [validations, setValidations] = useState<Record<number, DcInventoryWsRowValidation>>({});
+  const [validating, setValidating] = useState(false);
+
   const [running, setRunning] = useState(false);
-  const [confirmExecute, setConfirmExecute] = useState(false);
-  const [result, setResult] = useState<InventoryAdjustmentResult | null>(null);
-  const [showAdvancedHeader, setShowAdvancedHeader] = useState(false);
-  const [showMessages, setShowMessages] = useState(true);
-  const [showRaw, setShowRaw] = useState(false);
+  const [confirmApply, setConfirmApply] = useState(false);
+  const [progress, setProgress] = useState<{ completed: number; total: number }>({ completed: 0, total: 0 });
+  const [rowResults, setRowResults] = useState<Record<number, DcInventoryWsRowResult>>({});
+  const [batchResult, setBatchResult] = useState<DcInventoryWsBatchResult | null>(null);
+  const [selectedRowIdx, setSelectedRowIdx] = useState<number | null>(null);
 
   useEffect(() => {
-    if (open && companyCode) {
-      setControl((prev) => (prev.companyCode ? prev : { ...prev, companyCode }));
-    }
-  }, [open, companyCode]);
+    if (!open) return;
+    const handler = (payload: any) => {
+      if (!payload) return;
+      setProgress({ completed: payload.completed ?? 0, total: payload.total ?? 0 });
+      if (payload.result) {
+        const r = payload.result as DcInventoryWsRowResult;
+        setRowResults((prev) => ({ ...prev, [r.rowIndex]: r }));
+      }
+    };
+    EventsOn('dc_inv_ws:progress', handler);
+    return () => {
+      EventsOff('dc_inv_ws:progress');
+    };
+  }, [open]);
+
+  const resetResults = () => {
+    setValidations({});
+    setRowResults({});
+    setBatchResult(null);
+    setConfirmApply(false);
+    setSelectedRowIdx(null);
+  };
 
   const handleDirectionChange = (next: InventoryAdjustmentDirection) => {
+    if (running) return;
     setDirection(next);
-    setConfirmExecute(false);
-    setControl((prev) => {
-      const code = prev.movementCode.trim().toUpperCase();
-      if (next === 'INCREASE' && (code === '' || code === 'SUBQTY')) {
-        return { ...prev, movementCode: 'ADDQTY' };
-      }
-      if (next === 'DECREASE' && (code === '' || code === 'ADDQTY')) {
-        return { ...prev, movementCode: 'SUBQTY' };
-      }
-      return prev;
+    resetResults();
+  };
+
+  const updateRow = (index: number, patch: Partial<DcInventoryWsRow>) => {
+    setRows((prev) => prev.map((r, i) => (i === index ? { ...r, ...patch } : r)));
+    setValidations((prev) => {
+      if (!prev[index]) return prev;
+      const next = { ...prev };
+      delete next[index];
+      return next;
     });
   };
 
-  const updateLine = (index: number, patch: Partial<InventoryAdjustmentLine>) => {
-    setLines((prev) => prev.map((l, i) => (i === index ? { ...l, ...patch } : l)));
+  const addRow = () => {
+    setRows((prev) => [...prev, emptyRow()]);
+    resetResults();
   };
 
-  const addLine = () => {
-    setLines((prev) => [...prev, emptyLine(prev.length + 1)]);
+  const removeRow = (index: number) => {
+    setRows((prev) => (prev.length <= 1 ? [emptyRow()] : prev.filter((_, i) => i !== index)));
+    resetResults();
   };
 
-  const removeLine = (index: number) => {
-    setLines((prev) => (prev.length <= 1 ? prev : prev.filter((_, i) => i !== index)));
+  const handleImportCsv = async () => {
+    setImportError('');
+    try {
+      const res = await rossConnectClient.selectAndParseDcInventoryWsCsv();
+      if (res.canceled) return;
+      setRows(res.rows);
+      setFileName(res.fileName);
+      resetResults();
+    } catch (err: any) {
+      setImportError(err?.message || String(err));
+    }
+  };
+
+  const handleValidate = async () => {
+    setValidating(true);
+    setImportError('');
+    setConfirmApply(false);
+    setBatchResult(null);
+    setRowResults({});
+    try {
+      const res = await rossConnectClient.validateDcInventoryWsBatch(direction, companyCode, rows);
+      const map: Record<number, DcInventoryWsRowValidation> = {};
+      res.forEach((v) => {
+        map[v.rowIndex] = v;
+      });
+      setValidations(map);
+    } catch (err: any) {
+      setImportError(err?.message || String(err));
+    } finally {
+      setValidating(false);
+    }
+  };
+
+  const validationStats = useMemo(() => {
+    const entries = Object.values(validations);
+    const validatedCount = entries.length;
+    const validCount = entries.filter((v) => v.valid).length;
+    const invalidCount = entries.filter((v) => !v.valid).length;
+    return { validatedCount, validCount, invalidCount, allValidated: validatedCount === rows.length && rows.length > 0 };
+  }, [validations, rows.length]);
+
+  const validRowsForApply = useMemo(() => {
+    return rows.filter((_, i) => validations[i]?.valid);
+  }, [rows, validations]);
+
+  const handleApply = async () => {
+    setConfirmApply(false);
+    setRunning(true);
+    setRowResults({});
+    setBatchResult(null);
+    setProgress({ completed: 0, total: validRowsForApply.length });
+    try {
+      const res = await rossConnectClient.executeDcInventoryWsBatch(config, direction, validRowsForApply);
+      setBatchResult(res);
+      const mapped: Record<number, DcInventoryWsRowResult> = {};
+      res.rows.forEach((r) => {
+        mapped[r.rowIndex] = r;
+      });
+      setRowResults(mapped);
+      onComplete?.(res);
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  const handleRetryFailed = () => {
+    if (!batchResult) return;
+    const failedInputs = batchResult.rows
+      .filter((r) => r.outcome !== 'info')
+      .map((r) => r.input);
+    if (failedInputs.length === 0) return;
+    setRows(failedInputs);
+    setFileName('Retry failed rows');
+    resetResults();
   };
 
   const configured = isRossConnectConfigured(config);
-  const canSubmit =
-    configured &&
-    !running &&
-    control.companyCode.trim() !== '' &&
-    control.movementCode.trim() !== '' &&
-    lines.length > 0 &&
-    lines.every(
-      (l) =>
-        l.warehouse.trim() !== '' &&
-        l.partCode.trim() !== '' &&
-        l.icStatusCode.trim() !== '' &&
-        l.uom1.trim() !== '' &&
-        Number(l.quantity1) > 0
-    );
-
-  const handleExecute = async () => {
-    const req: InventoryAdjustmentRequest = {
-      direction,
-      control: {
-        ...control,
-        companyCode: control.companyCode.trim(),
-        movementCode: control.movementCode.trim().toUpperCase(),
-      },
-      lines,
-      chars: [],
-    };
-    setConfirmExecute(false);
-    setRunning(true);
-    setResult(null);
-    onStart?.(req);
-    const res = await rossConnectClient.executeInventoryAdjustmentV2(config, req);
-    setResult(res);
-    setRunning(false);
-    onComplete?.(res);
-  };
-
-  const outcomeStyle = result ? OUTCOME_STYLES[result.outcome] ?? OUTCOME_STYLES.error : null;
+  const selectedResult = selectedRowIdx !== null ? rowResults[selectedRowIdx] : null;
 
   return (
     <Dialog open={open} onOpenChange={(o) => !running && onOpenChange(o)}>
-      <DialogContent className="sm:max-w-[920px] max-h-[90vh] flex flex-col">
+      <DialogContent className="sm:max-w-[1150px] max-h-[92vh] flex flex-col">
         <DialogHeader>
           <DialogTitle className="flex items-center justify-between gap-2 text-base pr-6">
             <span className="flex items-center gap-2">
               <ArrowUpDown className="w-4 h-4 text-sky-500" />
-              Inventory Increase / Decrease V2 (Ross Connect)
+              Inventory Adjustment
             </span>
             <Button
               size="sm"
@@ -212,28 +248,26 @@ export const InventoryAdjustmentDialog: React.FC<InventoryAdjustmentDialogProps>
               className="text-xs h-7 px-2"
             >
               <Settings className="w-3.5 h-3.5 mr-1" />
-              Ross Connect Settings
+              Connection Settings
             </Button>
           </DialogTitle>
           <DialogDescription className="text-xs">
-            Calls <span className="font-mono text-foreground">{direction === 'INCREASE' ? 'RS_INCR_INVENTORY_V2' : 'RS_DECR_INVENTORY_V2'}</span>{' '}
-            via Ross Connect <span className="font-mono text-foreground">ExecuteXML</span>. Supports{' '}
-            <span className="font-mono text-foreground">ADDQTY</span> / <span className="font-mono text-foreground">SUBQTY</span> and user-defined single-operator movements.
+            Import a CSV batch or enter rows manually, validate against Ross data, and apply inventory increases or decreases.
           </DialogDescription>
         </DialogHeader>
 
-        <div className="flex-1 overflow-y-auto space-y-4 pr-1 text-xs">
+        <div className="flex-1 overflow-y-auto space-y-3 pr-1 text-xs">
           {!configured && (
-            <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-800 dark:text-amber-300 flex items-center justify-between gap-2">
-              <span>Ross Connect endpoint, host, username, or application is not configured yet.</span>
-              <Button size="sm" variant="outline" onClick={onOpenSettings} className="text-xs shrink-0">
+            <div className="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-800 dark:text-amber-300 flex items-center justify-between gap-2">
+              <span>Web service connection settings are not configured yet.</span>
+              <Button size="sm" variant="outline" onClick={onOpenSettings} className="text-xs shrink-0 h-7">
                 Configure
               </Button>
             </div>
           )}
 
-          {/* Direction Switch */}
-          <div className="flex items-center justify-between gap-3 p-2.5 rounded-lg bg-secondary/40 border border-border">
+          {/* Top Controls: Direction + Batch Toolbar */}
+          <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-secondary/40 border border-border">
             <div className="flex items-center gap-1.5">
               <Button
                 type="button"
@@ -243,7 +277,7 @@ export const InventoryAdjustmentDialog: React.FC<InventoryAdjustmentDialogProps>
                 disabled={running}
                 className="text-xs h-7"
               >
-                Increase (RS_INCR_INVENTORY_V2)
+                Increase Inventory
               </Button>
               <Button
                 type="button"
@@ -253,323 +287,373 @@ export const InventoryAdjustmentDialog: React.FC<InventoryAdjustmentDialogProps>
                 disabled={running}
                 className="text-xs h-7"
               >
-                Decrease (RS_DECR_INVENTORY_V2)
+                Decrease Inventory
               </Button>
+              {fileName && (
+                <span className="ml-2 text-[11px] text-muted-foreground font-mono truncate max-w-[220px]">
+                  {fileName} ({rows.length} row{rows.length === 1 ? '' : 's'})
+                </span>
+              )}
             </div>
-            <span className="text-[11px] text-muted-foreground">
-              {direction === 'DECREASE'
-                ? 'QC and QR statuses are not supported on V2 decrease.'
-                : 'Supports QOH, QC, QR, and user-defined statuses.'}
-            </span>
-          </div>
 
-          {/* Control Header */}
-          <div className="p-3 rounded-lg border border-border space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="font-semibold text-foreground">
-                Control Header ({direction === 'INCREASE' ? 'RS_INCR_INVENTORY_CONTROL_V2' : 'RS_DECR_INVENTORY_CONTROL_V2'})
-              </span>
-              <button
+            <div className="flex items-center gap-1.5">
+              <Button type="button" size="sm" variant="outline" onClick={handleImportCsv} disabled={running} className="h-7 text-xs">
+                <Upload className="w-3.5 h-3.5 mr-1" />
+                Import CSV
+              </Button>
+              <Button
                 type="button"
-                onClick={() => setShowAdvancedHeader((v) => !v)}
-                className="text-[11px] text-muted-foreground hover:text-foreground flex items-center gap-1"
+                size="sm"
+                variant="ghost"
+                onClick={() => downloadCsv('inventory_adjustment_template.csv', dcInventoryWsTemplateCsv())}
+                disabled={running}
+                className="h-7 text-xs"
               >
-                {showAdvancedHeader ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
-                Optional header fields
-              </button>
-            </div>
-
-            <div className="grid grid-cols-4 gap-3">
-              <div>
-                <Label className="text-[11px]">Company Code *</Label>
-                <Input
-                  value={control.companyCode}
-                  onChange={(e) => setControl({ ...control, companyCode: e.target.value })}
-                  placeholder="e.g. 1"
-                  disabled={running}
-                  className="h-8 text-xs mt-1 font-mono"
-                />
-              </div>
-              <div>
-                <Label className="text-[11px]">Movement Code *</Label>
-                <Input
-                  value={control.movementCode}
-                  onChange={(e) => setControl({ ...control, movementCode: e.target.value.toUpperCase() })}
-                  placeholder={direction === 'INCREASE' ? 'ADDQTY or user code' : 'SUBQTY or user code'}
-                  disabled={running}
-                  className="h-8 text-xs mt-1 font-mono"
-                />
-              </div>
-              <div>
-                <Label className="text-[11px]">Movement Date</Label>
-                <DatePicker
-                  value={control.movementDate}
-                  onChange={(movementDate) => setControl({ ...control, movementDate })}
-                  placeholder="DD-MMM-YYYY"
-                  disabled={running}
-                  className="mt-1"
-                />
-              </div>
-              <div>
-                <Label className="text-[11px]">Trans Number (Manual only)</Label>
-                <Input
-                  value={control.transNumber}
-                  onChange={(e) => setControl({ ...control, transNumber: e.target.value })}
-                  placeholder="Blank for auto"
-                  disabled={running}
-                  className="h-8 text-xs mt-1 font-mono"
-                />
-              </div>
-            </div>
-
-            {showAdvancedHeader && (
-              <div className="grid grid-cols-3 gap-3 pt-1">
-                <div>
-                  <Label className="text-[11px]">Description</Label>
-                  <Input
-                    value={control.transactionDescription}
-                    onChange={(e) => setControl({ ...control, transactionDescription: e.target.value })}
-                    disabled={running}
-                    className="h-8 text-xs mt-1"
-                  />
-                </div>
-                <div>
-                  <Label className="text-[11px]">Cost Center</Label>
-                  <Input
-                    value={control.costCenter}
-                    onChange={(e) => setControl({ ...control, costCenter: e.target.value })}
-                    disabled={running}
-                    className="h-8 text-xs mt-1 font-mono"
-                  />
-                </div>
-                <div>
-                  <Label className="text-[11px]">Division</Label>
-                  <Input
-                    value={control.division}
-                    onChange={(e) => setControl({ ...control, division: e.target.value })}
-                    disabled={running}
-                    className="h-8 text-xs mt-1 font-mono"
-                  />
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Lines Table */}
-          <div className="p-3 rounded-lg border border-border space-y-2.5">
-            <div className="flex items-center justify-between">
-              <span className="font-semibold text-foreground">
-                Lines ({direction === 'INCREASE' ? 'RS_INCREASE_INVENTORY_LINES' : 'RS_DECREASE_INVENTORY_LINES'})
-              </span>
-              <Button type="button" size="sm" variant="outline" onClick={addLine} disabled={running} className="h-7 text-xs">
+                <Download className="w-3.5 h-3.5 mr-1" />
+                Template
+              </Button>
+              <Button type="button" size="sm" variant="outline" onClick={addRow} disabled={running} className="h-7 text-xs">
                 <Plus className="w-3.5 h-3.5 mr-1" />
-                Add Line
+                Add Row
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  setRows([emptyRow()]);
+                  setFileName('');
+                  setImportError('');
+                  resetResults();
+                }}
+                disabled={running}
+                className="h-7 text-xs text-muted-foreground"
+              >
+                Clear
               </Button>
             </div>
+          </div>
 
-            <div className="overflow-x-auto">
+          {importError && (
+            <div className="p-2.5 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-700 dark:text-rose-300 text-xs">
+              {importError}
+            </div>
+          )}
+
+          {/* Batch Grid */}
+          <div className="border border-border rounded-lg overflow-hidden">
+            <div className="overflow-x-auto max-h-[380px]">
               <table className="w-full text-xs border-collapse">
-                <thead>
-                  <tr className="border-b border-border text-left text-[11px] text-muted-foreground">
-                    <th className="py-1.5 pr-2">#</th>
-                    <th className="py-1.5 pr-2">Warehouse *</th>
-                    <th className="py-1.5 pr-2">Part Code *</th>
-                    <th className="py-1.5 pr-2">Status *</th>
-                    <th className="py-1.5 pr-2">UOM 1 *</th>
-                    <th className="py-1.5 pr-2">Qty 1 *</th>
-                    <th className="py-1.5 pr-2">Lot Number</th>
-                    <th className="py-1.5 pr-2">Bin</th>
-                    {direction === 'INCREASE' && <th className="py-1.5 pr-2">Unit Cost</th>}
-                    <th className="py-1.5 w-8"></th>
+                <thead className="sticky top-0 bg-secondary/95 backdrop-blur z-10 border-b border-border">
+                  <tr className="text-left text-[11px] text-muted-foreground">
+                    <th className="py-2 px-2">#</th>
+                    <th className="py-2 px-1.5">Company</th>
+                    <th className="py-2 px-1.5">Division</th>
+                    <th className="py-2 px-1.5">Warehouse *</th>
+                    <th className="py-2 px-1.5">Movement *</th>
+                    <th className="py-2 px-1.5">Part Code *</th>
+                    <th className="py-2 px-1.5">Lot Number</th>
+                    <th className="py-2 px-1.5">LPN</th>
+                    <th className="py-2 px-1.5">Bin</th>
+                    <th className="py-2 px-1.5">Mfg Date</th>
+                    <th className="py-2 px-1.5">UOM 1 *</th>
+                    <th className="py-2 px-1.5">Qty 1 *</th>
+                    <th className="py-2 px-1.5">UOM 2</th>
+                    <th className="py-2 px-1.5">Qty 2</th>
+                    <th className="py-2 px-2">Status / Result</th>
+                    <th className="py-2 px-1.5 w-7"></th>
                   </tr>
                 </thead>
-                <tbody>
-                  {lines.map((line, idx) => (
-                    <tr key={idx} className="border-b border-border/50">
-                      <td className="py-1.5 pr-2 font-mono text-muted-foreground">{idx + 1}</td>
-                      <td className="py-1.5 pr-2">
-                        <Input
-                          value={line.warehouse}
-                          onChange={(e) => updateLine(idx, { warehouse: e.target.value })}
-                          placeholder="W1"
-                          disabled={running}
-                          className="h-7 text-xs font-mono w-20"
-                        />
-                      </td>
-                      <td className="py-1.5 pr-2">
-                        <Input
-                          value={line.partCode}
-                          onChange={(e) => updateLine(idx, { partCode: e.target.value })}
-                          placeholder="PART"
-                          disabled={running}
-                          className="h-7 text-xs font-mono w-32"
-                        />
-                      </td>
-                      <td className="py-1.5 pr-2">
-                        <Input
-                          value={line.icStatusCode}
-                          onChange={(e) => updateLine(idx, { icStatusCode: e.target.value.toUpperCase() })}
-                          placeholder="QOH"
-                          disabled={running}
-                          className="h-7 text-xs font-mono w-20"
-                        />
-                      </td>
-                      <td className="py-1.5 pr-2">
-                        <Input
-                          value={line.uom1}
-                          onChange={(e) => updateLine(idx, { uom1: e.target.value.toUpperCase() })}
-                          placeholder="EA"
-                          disabled={running}
-                          className="h-7 text-xs font-mono w-16"
-                        />
-                      </td>
-                      <td className="py-1.5 pr-2">
-                        <Input
-                          value={line.quantity1}
-                          onChange={(e) => updateLine(idx, { quantity1: e.target.value })}
-                          placeholder="1"
-                          disabled={running}
-                          className="h-7 text-xs font-mono w-20"
-                        />
-                      </td>
-                      <td className="py-1.5 pr-2">
-                        <Input
-                          value={line.icLotNumber}
-                          onChange={(e) => updateLine(idx, { icLotNumber: e.target.value })}
-                          placeholder="Optional"
-                          disabled={running}
-                          className="h-7 text-xs font-mono w-28"
-                        />
-                      </td>
-                      <td className="py-1.5 pr-2">
-                        <Input
-                          value={line.binLocation}
-                          onChange={(e) => updateLine(idx, { binLocation: e.target.value })}
-                          placeholder="Optional"
-                          disabled={running}
-                          className="h-7 text-xs font-mono w-24"
-                        />
-                      </td>
-                      {direction === 'INCREASE' && (
-                        <td className="py-1.5 pr-2">
+                <tbody className="divide-y divide-border/50">
+                  {rows.map((row, idx) => {
+                    const val = validations[idx];
+                    const res = rowResults[idx];
+                    const isSelected = selectedRowIdx === idx;
+                    return (
+                      <tr
+                        key={idx}
+                        className={`${
+                          val && !val.valid
+                            ? 'bg-rose-500/5'
+                            : res?.outcome === 'info'
+                              ? 'bg-emerald-500/5'
+                              : res && res.outcome !== 'info'
+                                ? 'bg-rose-500/5'
+                                : ''
+                        }`}
+                      >
+                        <td className="py-1 px-2 font-mono text-muted-foreground">{idx + 1}</td>
+                        <td className="py-1 px-1">
                           <Input
-                            value={line.unitCost}
-                            onChange={(e) => updateLine(idx, { unitCost: e.target.value })}
-                            placeholder="0.00"
+                            value={row.companyCode}
+                            onChange={(e) => updateRow(idx, { companyCode: e.target.value })}
+                            disabled={running}
+                            className="h-7 text-xs font-mono w-14"
+                          />
+                        </td>
+                        <td className="py-1 px-1">
+                          <Input
+                            value={row.division}
+                            onChange={(e) => updateRow(idx, { division: e.target.value })}
+                            disabled={running}
+                            className="h-7 text-xs font-mono w-14"
+                          />
+                        </td>
+                        <td className="py-1 px-1">
+                          <Input
+                            value={row.warehouse}
+                            onChange={(e) => updateRow(idx, { warehouse: e.target.value })}
+                            disabled={running}
+                            className="h-7 text-xs font-mono w-16"
+                          />
+                        </td>
+                        <td className="py-1 px-1">
+                          <Input
+                            value={row.movementCode}
+                            onChange={(e) => updateRow(idx, { movementCode: e.target.value.toUpperCase() })}
                             disabled={running}
                             className="h-7 text-xs font-mono w-20"
                           />
                         </td>
-                      )}
-                      <td className="py-1.5">
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => removeLine(idx)}
-                          disabled={running || lines.length <= 1}
-                          className="h-7 w-7 p-0 text-muted-foreground hover:text-rose-500"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </Button>
-                      </td>
-                    </tr>
-                  ))}
+                        <td className="py-1 px-1">
+                          <Input
+                            value={row.partCode}
+                            onChange={(e) => updateRow(idx, { partCode: e.target.value })}
+                            disabled={running}
+                            className="h-7 text-xs font-mono w-28"
+                          />
+                        </td>
+                        <td className="py-1 px-1">
+                          <Input
+                            value={row.icLotNumber}
+                            onChange={(e) => updateRow(idx, { icLotNumber: e.target.value.toUpperCase() })}
+                            disabled={running}
+                            className="h-7 text-xs font-mono w-24"
+                          />
+                        </td>
+                        <td className="py-1 px-1">
+                          <Input
+                            value={row.dcLicensePlateId}
+                            onChange={(e) => updateRow(idx, { dcLicensePlateId: e.target.value.toUpperCase() })}
+                            disabled={running}
+                            className="h-7 text-xs font-mono w-32"
+                          />
+                        </td>
+                        <td className="py-1 px-1">
+                          <Input
+                            value={row.binLocation}
+                            onChange={(e) => updateRow(idx, { binLocation: e.target.value })}
+                            disabled={running}
+                            className="h-7 text-xs font-mono w-20"
+                          />
+                        </td>
+                        <td className="py-1 px-1">
+                          <DatePicker
+                            value={row.manufacturingDate}
+                            onChange={(manufacturingDate) => updateRow(idx, { manufacturingDate })}
+                            disabled={running}
+                            className="w-32"
+                          />
+                        </td>
+                        <td className="py-1 px-1">
+                          <Input
+                            value={row.uom1}
+                            onChange={(e) => updateRow(idx, { uom1: e.target.value.toUpperCase() })}
+                            disabled={running}
+                            className="h-7 text-xs font-mono w-14"
+                          />
+                        </td>
+                        <td className="py-1 px-1">
+                          <Input
+                            value={row.quantity1}
+                            onChange={(e) => updateRow(idx, { quantity1: e.target.value })}
+                            disabled={running}
+                            className="h-7 text-xs font-mono w-16"
+                          />
+                        </td>
+                        <td className="py-1 px-1">
+                          <Input
+                            value={row.uom2}
+                            onChange={(e) => updateRow(idx, { uom2: e.target.value.toUpperCase() })}
+                            disabled={running}
+                            className="h-7 text-xs font-mono w-14"
+                          />
+                        </td>
+                        <td className="py-1 px-1">
+                          <Input
+                            value={row.quantity2}
+                            onChange={(e) => updateRow(idx, { quantity2: e.target.value })}
+                            disabled={running}
+                            className="h-7 text-xs font-mono w-16"
+                          />
+                        </td>
+                        <td className="py-1 px-2 min-w-[200px]">
+                          {res ? (
+                            <button
+                              type="button"
+                              onClick={() => setSelectedRowIdx(isSelected ? null : idx)}
+                              className="text-left flex items-start gap-1.5 hover:underline cursor-pointer"
+                            >
+                              {res.outcome === 'info' ? (
+                                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0 mt-0.5" />
+                              ) : (
+                                <XCircle className="w-3.5 h-3.5 text-rose-500 shrink-0 mt-0.5" />
+                              )}
+                              <span className="text-[11px] leading-tight">
+                                {res.message}
+                              </span>
+                            </button>
+                          ) : val ? (
+                            val.valid ? (
+                              <div className="flex items-start gap-1 text-emerald-600 dark:text-emerald-400 text-[11px]">
+                                <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                                <span>{val.warnings.length > 0 ? val.warnings[0] : 'Valid'}</span>
+                              </div>
+                            ) : (
+                              <div className="flex items-start gap-1 text-rose-600 dark:text-rose-400 text-[11px]">
+                                <XCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                                <span>{val.errors.join(' ')}</span>
+                              </div>
+                            )
+                          ) : (
+                            <span className="text-[11px] text-muted-foreground">Pending validation</span>
+                          )}
+                        </td>
+                        <td className="py-1 px-1">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => removeRow(idx)}
+                            disabled={running}
+                            className="h-7 w-7 p-0 text-muted-foreground hover:text-rose-500"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </Button>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
           </div>
 
+          {/* Validation Summary */}
+          {validationStats.validatedCount > 0 && !running && !batchResult && (
+            <div className="p-2.5 rounded-lg bg-secondary/40 border border-border flex items-center justify-between text-xs">
+              <div className="flex items-center gap-4">
+                <span>Total: <strong>{rows.length}</strong></span>
+                <span className="text-emerald-600 dark:text-emerald-400">Valid: <strong>{validationStats.validCount}</strong></span>
+                {validationStats.invalidCount > 0 && (
+                  <span className="text-rose-600 dark:text-rose-400">Invalid: <strong>{validationStats.invalidCount}</strong></span>
+                )}
+              </div>
+              {validationStats.invalidCount > 0 && (
+                <span className="text-[11px] text-muted-foreground">
+                  Fix invalid rows and re-validate, or apply only the valid rows.
+                </span>
+              )}
+            </div>
+          )}
+
           {/* Live Confirmation */}
-          {confirmExecute && (
+          {confirmApply && (
             <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/30 flex items-center justify-between gap-3">
               <div className="flex items-start gap-2 text-amber-800 dark:text-amber-300">
                 <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                 <div>
-                  <p className="font-semibold">Confirm live inventory {direction.toLowerCase()}</p>
+                  <p className="font-semibold">Confirm {direction === 'INCREASE' ? 'Inventory Increase' : 'Inventory Decrease'}</p>
                   <p className="text-[11px]">
-                    This will call <span className="font-mono">{direction === 'INCREASE' ? 'RS_INCR_INVENTORY_V2' : 'RS_DECR_INVENTORY_V2'}</span>{' '}
-                    with movement <span className="font-mono">{control.movementCode}</span> for {lines.length} line(s) and update Ross inventory.
+                    This will apply <strong>{validRowsForApply.length}</strong> validated row(s) directly to Ross inventory.
                   </p>
                 </div>
               </div>
               <div className="flex items-center gap-2 shrink-0">
-                <Button size="sm" variant="ghost" onClick={() => setConfirmExecute(false)} className="text-xs h-7">
+                <Button size="sm" variant="ghost" onClick={() => setConfirmApply(false)} className="text-xs h-7">
                   Cancel
                 </Button>
-                <Button size="sm" onClick={handleExecute} className="text-xs h-7">
-                  Confirm Execute
+                <Button size="sm" onClick={handleApply} className="text-xs h-7">
+                  Confirm Apply
                 </Button>
               </div>
             </div>
           )}
 
-          {/* Results */}
-          {result && outcomeStyle && (
-            <div className="space-y-3">
-              <div className={`p-3 rounded-lg border flex items-start justify-between gap-3 ${outcomeStyle.cls}`}>
-                <div className="flex items-start gap-2">
-                  {outcomeStyle.icon}
-                  <div>
-                    <p className="font-semibold">{outcomeStyle.label}</p>
-                    <p className="text-[11px] mt-0.5">{result.message}</p>
-                  </div>
-                </div>
-                <span className="text-[11px] font-mono shrink-0">{(result.durationMs / 1000).toFixed(2)}s</span>
+          {/* Progress Bar */}
+          {running && (
+            <div className="p-3 rounded-lg bg-sky-500/10 border border-sky-500/30 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-sky-700 dark:text-sky-300">
+                <RefreshCw className="w-4 h-4 animate-spin" />
+                <span>
+                  Processing row {progress.completed} of {progress.total}...
+                </span>
               </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => rossConnectClient.cancelDcInventoryWsBatch()}
+                className="h-7 text-xs"
+              >
+                <Square className="w-3 h-3 mr-1" />
+                Cancel
+              </Button>
+            </div>
+          )}
 
-              {result.messages.length > 0 && (
-                <div className="border border-border rounded-lg overflow-hidden">
-                  <button
-                    type="button"
-                    onClick={() => setShowMessages((v) => !v)}
-                    className="w-full px-3 py-2 bg-secondary/40 flex items-center justify-between text-xs font-medium"
-                  >
-                    <span>RS_SYS_MESSAGES ({result.messages.length})</span>
-                    {showMessages ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
-                  </button>
-                  {showMessages && (
-                    <div className="max-h-48 overflow-y-auto divide-y divide-border/50">
-                      {result.messages.map((m, i) => (
-                        <div key={i} className="px-3 py-1.5 flex items-start gap-3 text-[11px]">
-                          <span className="font-mono text-muted-foreground w-16 shrink-0">{m.number || '-'}</span>
-                          <span className="font-mono text-muted-foreground w-10 shrink-0">Sev {m.severity}</span>
-                          <span className="text-foreground">{m.text}</span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
+          {/* Batch Result Banner */}
+          {batchResult && (
+            <div className="p-3 rounded-lg border border-border bg-secondary/30 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-4 text-xs">
+                <span className="font-semibold">
+                  {batchResult.cancelled ? 'Batch Cancelled' : 'Batch Completed'}
+                </span>
+                <span className="text-emerald-600 dark:text-emerald-400">Succeeded: <strong>{batchResult.succeeded}</strong></span>
+                <span className="text-rose-600 dark:text-rose-400">Failed: <strong>{batchResult.failed}</strong></span>
+                {batchResult.skipped > 0 && (
+                  <span className="text-muted-foreground">Skipped: <strong>{batchResult.skipped}</strong></span>
+                )}
+                <span className="font-mono text-muted-foreground">{(batchResult.durationMs / 1000).toFixed(2)}s</span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                {batchResult.failed > 0 && (
+                  <Button type="button" size="sm" variant="outline" onClick={handleRetryFailed} className="h-7 text-xs">
+                    <RotateCcw className="w-3.5 h-3.5 mr-1" />
+                    Retry Failed ({batchResult.failed})
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => downloadCsv('inventory_adjustment_results.csv', dcInventoryWsResultsToCsv(batchResult))}
+                  className="h-7 text-xs"
+                >
+                  <Download className="w-3.5 h-3.5 mr-1" />
+                  Export Results
+                </Button>
+              </div>
+            </div>
+          )}
 
-              {(result.rawRequest || result.rawResponse) && (
-                <div className="border border-border rounded-lg overflow-hidden">
-                  <button
-                    type="button"
-                    onClick={() => setShowRaw((v) => !v)}
-                    className="w-full px-3 py-2 bg-secondary/40 flex items-center justify-between text-xs font-medium"
-                  >
-                    <span>Raw SOAP Request / Response</span>
-                    {showRaw ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
-                  </button>
-                  {showRaw && (
-                    <div className="p-3 space-y-2 bg-background">
-                      <div>
-                        <p className="text-[10px] font-semibold text-muted-foreground mb-1">REQUEST</p>
-                        <pre className="text-[10px] font-mono whitespace-pre-wrap break-all max-h-40 overflow-y-auto p-2 rounded bg-secondary/40">
-                          {result.rawRequest}
-                        </pre>
-                      </div>
-                      <div>
-                        <p className="text-[10px] font-semibold text-muted-foreground mb-1">RESPONSE</p>
-                        <pre className="text-[10px] font-mono whitespace-pre-wrap break-all max-h-40 overflow-y-auto p-2 rounded bg-secondary/40">
-                          {result.rawResponse}
-                        </pre>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
+          {/* Selected Row Messages */}
+          {selectedResult && (
+            <div className="border border-border rounded-lg overflow-hidden">
+              <div className="px-3 py-2 bg-secondary/40 flex items-center justify-between text-xs font-medium">
+                <span>Row #{selectedResult.rowIndex + 1} Processing Messages ({selectedResult.messages.length})</span>
+                <button type="button" onClick={() => setSelectedRowIdx(null)} className="text-[11px] text-muted-foreground hover:text-foreground">
+                  Hide
+                </button>
+              </div>
+              <div className="max-h-40 overflow-y-auto divide-y divide-border/50">
+                {selectedResult.messages.map((m, i) => (
+                  <div key={i} className="px-3 py-1.5 flex items-start gap-3 text-[11px]">
+                    <span className="font-mono text-muted-foreground w-16 shrink-0">{m.number || '-'}</span>
+                    <span className="text-foreground">{m.text}</span>
+                  </div>
+                ))}
+              </div>
             </div>
           )}
         </div>
@@ -578,24 +662,36 @@ export const InventoryAdjustmentDialog: React.FC<InventoryAdjustmentDialogProps>
           <Button type="button" variant="ghost" size="sm" onClick={() => onOpenChange(false)} disabled={running}>
             Close
           </Button>
-          <Button
-            type="button"
-            size="sm"
-            onClick={() => setConfirmExecute(true)}
-            disabled={!canSubmit || confirmExecute}
-          >
-            {running ? (
-              <>
-                <RefreshCw className="w-3.5 h-3.5 mr-1.5 animate-spin" />
-                Executing...
-              </>
-            ) : (
-              <>
-                <Play className="w-3.5 h-3.5 mr-1.5" />
-                Execute {direction === 'INCREASE' ? 'Increase V2' : 'Decrease V2'}
-              </>
-            )}
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={handleValidate}
+              disabled={running || validating || rows.length === 0}
+            >
+              {validating ? (
+                <>
+                  <RefreshCw className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+                  Validating...
+                </>
+              ) : (
+                <>
+                  <ShieldCheck className="w-3.5 h-3.5 mr-1.5" />
+                  Validate Rows
+                </>
+              )}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => setConfirmApply(true)}
+              disabled={!configured || running || validating || !validationStats.allValidated || validRowsForApply.length === 0 || confirmApply}
+            >
+              <Play className="w-3.5 h-3.5 mr-1.5" />
+              Apply Valid Rows ({validRowsForApply.length})
+            </Button>
+          </div>
         </DialogFooter>
       </DialogContent>
     </Dialog>
