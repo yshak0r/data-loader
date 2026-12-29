@@ -31,6 +31,9 @@ type App struct {
 	// background promotion jobs started by this process: job id -> state
 	jobsMu   sync.Mutex
 	jobCalls map[string]*promoJobCall
+
+	dcInvWsMu     sync.Mutex
+	dcInvWsCancel context.CancelFunc
 }
 
 // NewApp creates a new App application struct.
@@ -368,6 +371,124 @@ func (a *App) ExecuteInventoryAdjustmentV2(cfg models.RossConnectConfig, req mod
 	}
 	defer a.releaseExecLock("inventory")
 	return rossconnect.ExecuteInventoryAdjustmentV2(a.ctx, cfg, req)
+}
+
+// ---------------------------------------------------------------------------
+// Ross Connect: DC Inventory Batch (RSI_RS_DC_INCREASE/DECREASE_INVENTORY)
+// ---------------------------------------------------------------------------
+
+// SelectAndParseDcInventoryWsCsv opens a CSV file picker and parses rows
+// without mutating or defaulting per-row fields.
+func (a *App) SelectAndParseDcInventoryWsCsv() (models.DcInventoryWsCsvResult, error) {
+	filePath, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{
+		Title: "Select Inventory Adjustment CSV",
+		Filters: []runtime.FileFilter{
+			{DisplayName: "CSV Files (*.csv)", Pattern: "*.csv"},
+			{DisplayName: "All Files (*.*)", Pattern: "*.*"},
+		},
+	})
+	if err != nil {
+		return models.DcInventoryWsCsvResult{}, err
+	}
+	if filePath == "" {
+		return models.DcInventoryWsCsvResult{Canceled: true, Rows: []models.DcInventoryWsRow{}}, nil
+	}
+	rows, err := rossconnect.ParseDcInventoryWsCsv(filePath)
+	if err != nil {
+		return models.DcInventoryWsCsvResult{}, err
+	}
+	return models.DcInventoryWsCsvResult{
+		Canceled: false,
+		FileName: filepath.Base(filePath),
+		Rows:     rows,
+	}, nil
+}
+
+// ValidateDcInventoryWsBatch validates batch rows against structural rules and
+// the Ross database (when connected).
+func (a *App) ValidateDcInventoryWsBatch(direction string, defaultCompanyCode string, rows []models.DcInventoryWsRow) []models.DcInventoryWsRowValidation {
+	return a.dbManager.ValidateDcInventoryWsRows(a.ctx, direction, defaultCompanyCode, rows)
+}
+
+// ExecuteDcInventoryWsBatch runs one SOAP call per row sequentially, emitting
+// dc_inv_ws:progress events after each row.
+func (a *App) ExecuteDcInventoryWsBatch(cfg models.RossConnectConfig, direction string, rows []models.DcInventoryWsRow) *models.DcInventoryWsBatchResult {
+	start := time.Now()
+	out := &models.DcInventoryWsBatchResult{
+		Direction: direction,
+		Total:     len(rows),
+		StartedAt: start.Format(time.RFC3339),
+		Rows:      make([]models.DcInventoryWsRowResult, 0, len(rows)),
+	}
+	if !a.acquireExecLock("inventory") {
+		out.Failed = len(rows)
+		for i, r := range rows {
+			out.Rows = append(out.Rows, models.DcInventoryWsRowResult{
+				RowIndex: i,
+				Input:    r,
+				Outcome:  "error",
+				Message:  "Another inventory operation is already running. Please wait for it to complete.",
+				Messages: []models.RossMessage{},
+			})
+		}
+		out.DurationMs = time.Since(start).Milliseconds()
+		return out
+	}
+	defer a.releaseExecLock("inventory")
+
+	ctx, cancel := context.WithCancel(a.ctx)
+	a.dcInvWsMu.Lock()
+	a.dcInvWsCancel = cancel
+	a.dcInvWsMu.Unlock()
+	defer func() {
+		cancel()
+		a.dcInvWsMu.Lock()
+		a.dcInvWsCancel = nil
+		a.dcInvWsMu.Unlock()
+	}()
+
+	for i, row := range rows {
+		if ctx.Err() != nil {
+			out.Cancelled = true
+			out.Skipped += len(rows) - i
+			for j := i; j < len(rows); j++ {
+				out.Rows = append(out.Rows, models.DcInventoryWsRowResult{
+					RowIndex: j,
+					Input:    rows[j],
+					Outcome:  "skipped",
+					Message:  "Cancelled by user.",
+					Messages: []models.RossMessage{},
+				})
+			}
+			break
+		}
+
+		res := rossconnect.ExecuteDcInventoryWsRow(ctx, cfg, direction, i, row)
+		out.Rows = append(out.Rows, res)
+		if res.Outcome == "info" {
+			out.Succeeded++
+		} else {
+			out.Failed++
+		}
+		runtime.EventsEmit(a.ctx, "dc_inv_ws:progress", map[string]interface{}{
+			"completed": i + 1,
+			"total":     len(rows),
+			"result":    res,
+		})
+	}
+
+	out.DurationMs = time.Since(start).Milliseconds()
+	return out
+}
+
+// CancelDcInventoryWsBatch cancels an in-progress inventory adjustment batch.
+func (a *App) CancelDcInventoryWsBatch() {
+	a.dcInvWsMu.Lock()
+	cancel := a.dcInvWsCancel
+	a.dcInvWsMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 }
 
 // ---------------------------------------------------------------------------

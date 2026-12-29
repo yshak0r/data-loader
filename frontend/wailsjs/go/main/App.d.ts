@@ -11,6 +11,8 @@ export function ApplyPromotions(arg1:models.RossConnectConfig,arg2:models.ApplyP
 
 export function AuthenticateOperator(arg1:string):Promise<models.OperatorLoginResult>;
 
+export function CancelDcInventoryWsBatch():Promise<void>;
+
 export function CancelPromotionJob(arg1:string):Promise<void>;
 
 export function CleanInventoryTables():Promise<models.CleanTableResult>;
@@ -38,6 +40,8 @@ export function EnsureTableExists(arg1:string):Promise<models.TableResult>;
 export function EnsureTableExistsWithOptions(arg1:string,arg2:boolean):Promise<models.TableResult>;
 
 export function ExecuteCustomDDL(arg1:string):Promise<models.TableResult>;
+
+export function ExecuteDcInventoryWsBatch(arg1:models.RossConnectConfig,arg2:string,arg3:Array<models.DcInventoryWsRow>):Promise<models.DcInventoryWsBatchResult>;
 
 export function ExecuteDryRun(arg1:string):Promise<models.DryRunResult>;
 
@@ -89,6 +93,8 @@ export function RevokeLicense():Promise<models.ActivateResult>;
 
 export function SaveFileDialog(arg1:string,arg2:string):Promise<models.SaveFileResult>;
 
+export function SelectAndParseDcInventoryWsCsv():Promise<models.DcInventoryWsCsvResult>;
+
 export function SetSqlScript(arg1:string,arg2:scripts.ScriptSlot,arg3:string,arg4:string,arg5:string):Promise<scripts.ScriptSlotInfo>;
 
 export function StartPromotionJob(arg1:models.RossConnectConfig,arg2:models.ApplyPromotionsRequest):Promise<string>;
@@ -102,3 +108,5 @@ export function ToggleMaximizeWindow():Promise<void>;
 export function UploadCsv(arg1:string,arg2:string,arg3:string,arg4:string):Promise<models.UploadResult>;
 
 export function UploadCsvToTable(arg1:string,arg2:string,arg3:string,arg4:string):Promise<models.UploadResult>;
+
+export function ValidateDcInventoryWsBatch(arg1:string,arg2:string,arg3:Array<models.DcInventoryWsRow>):Promise<Array<models.DcInventoryWsRowValidation>>;

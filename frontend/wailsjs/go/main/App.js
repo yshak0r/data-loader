@@ -18,6 +18,10 @@ export function AuthenticateOperator(arg1) {
   return window['go']['main']['App']['AuthenticateOperator'](arg1);
 }
 
+export function CancelDcInventoryWsBatch() {
+  return window['go']['main']['App']['CancelDcInventoryWsBatch']();
+}
+
 export function CancelPromotionJob(arg1) {
   return window['go']['main']['App']['CancelPromotionJob'](arg1);
 }
@@ -72,6 +76,10 @@ export function EnsureTableExistsWithOptions(arg1, arg2) {
 
 export function ExecuteCustomDDL(arg1) {
   return window['go']['main']['App']['ExecuteCustomDDL'](arg1);
+}
+
+export function ExecuteDcInventoryWsBatch(arg1, arg2, arg3) {
+  return window['go']['main']['App']['ExecuteDcInventoryWsBatch'](arg1, arg2, arg3);
 }
 
 export function ExecuteDryRun(arg1) {
@@ -174,6 +182,10 @@ export function SaveFileDialog(arg1, arg2) {
   return window['go']['main']['App']['SaveFileDialog'](arg1, arg2);
 }
 
+export function SelectAndParseDcInventoryWsCsv() {
+  return window['go']['main']['App']['SelectAndParseDcInventoryWsCsv']();
+}
+
 export function SetSqlScript(arg1, arg2, arg3, arg4, arg5) {
   return window['go']['main']['App']['SetSqlScript'](arg1, arg2, arg3, arg4, arg5);
 }
@@ -200,4 +212,8 @@ export function UploadCsv(arg1, arg2, arg3, arg4) {
 
 export function UploadCsvToTable(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['UploadCsvToTable'](arg1, arg2, arg3, arg4);
+}
+
+export function ValidateDcInventoryWsBatch(arg1, arg2, arg3) {
+  return window['go']['main']['App']['ValidateDcInventoryWsBatch'](arg1, arg2, arg3);
 }

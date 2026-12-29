@@ -440,6 +440,188 @@ export namespace models {
 	        this.trustServerCertificate = source["trustServerCertificate"];
 	    }
 	}
+	export class DcInventoryWsRow {
+	    companyCode: string;
+	    division: string;
+	    warehouse: string;
+	    movementCode: string;
+	    partCode: string;
+	    icLotNumber: string;
+	    dcLicensePlateId: string;
+	    binLocation: string;
+	    manufacturingDate: string;
+	    uom1: string;
+	    quantity1: string;
+	    uom2: string;
+	    quantity2: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new DcInventoryWsRow(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.companyCode = source["companyCode"];
+	        this.division = source["division"];
+	        this.warehouse = source["warehouse"];
+	        this.movementCode = source["movementCode"];
+	        this.partCode = source["partCode"];
+	        this.icLotNumber = source["icLotNumber"];
+	        this.dcLicensePlateId = source["dcLicensePlateId"];
+	        this.binLocation = source["binLocation"];
+	        this.manufacturingDate = source["manufacturingDate"];
+	        this.uom1 = source["uom1"];
+	        this.quantity1 = source["quantity1"];
+	        this.uom2 = source["uom2"];
+	        this.quantity2 = source["quantity2"];
+	    }
+	}
+	export class DcInventoryWsRowResult {
+	    rowIndex: number;
+	    input: DcInventoryWsRow;
+	    returnedRow?: DcInventoryWsRow;
+	    outcome: string;
+	    message: string;
+	    messages: RossMessage[];
+	    durationMs: number;
+	    rawRequest: string;
+	    rawResponse: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new DcInventoryWsRowResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.rowIndex = source["rowIndex"];
+	        this.input = this.convertValues(source["input"], DcInventoryWsRow);
+	        this.returnedRow = this.convertValues(source["returnedRow"], DcInventoryWsRow);
+	        this.outcome = source["outcome"];
+	        this.message = source["message"];
+	        this.messages = this.convertValues(source["messages"], RossMessage);
+	        this.durationMs = source["durationMs"];
+	        this.rawRequest = source["rawRequest"];
+	        this.rawResponse = source["rawResponse"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class DcInventoryWsBatchResult {
+	    direction: string;
+	    total: number;
+	    succeeded: number;
+	    failed: number;
+	    skipped: number;
+	    cancelled: boolean;
+	    durationMs: number;
+	    startedAt: string;
+	    rows: DcInventoryWsRowResult[];
+	
+	    static createFrom(source: any = {}) {
+	        return new DcInventoryWsBatchResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.direction = source["direction"];
+	        this.total = source["total"];
+	        this.succeeded = source["succeeded"];
+	        this.failed = source["failed"];
+	        this.skipped = source["skipped"];
+	        this.cancelled = source["cancelled"];
+	        this.durationMs = source["durationMs"];
+	        this.startedAt = source["startedAt"];
+	        this.rows = this.convertValues(source["rows"], DcInventoryWsRowResult);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class DcInventoryWsCsvResult {
+	    canceled: boolean;
+	    fileName: string;
+	    rows: DcInventoryWsRow[];
+	
+	    static createFrom(source: any = {}) {
+	        return new DcInventoryWsCsvResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.canceled = source["canceled"];
+	        this.fileName = source["fileName"];
+	        this.rows = this.convertValues(source["rows"], DcInventoryWsRow);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
+	
+	export class DcInventoryWsRowValidation {
+	    rowIndex: number;
+	    valid: boolean;
+	    errors: string[];
+	    warnings: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new DcInventoryWsRowValidation(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.rowIndex = source["rowIndex"];
+	        this.valid = source["valid"];
+	        this.errors = source["errors"];
+	        this.warnings = source["warnings"];
+	    }
+	}
 	export class DistinctValuesParams {
 	    domain: string;
 	    targetTable?: string;

@@ -51,3 +51,10 @@ type DcInventoryWsBatchResult struct {
 	StartedAt  string                   `json:"startedAt"`
 	Rows       []DcInventoryWsRowResult `json:"rows"`
 }
+
+// DcInventoryWsCsvResult holds the result of picking and parsing a CSV batch file.
+type DcInventoryWsCsvResult struct {
+	Canceled bool               `json:"canceled"`
+	FileName string             `json:"fileName"`
+	Rows     []DcInventoryWsRow `json:"rows"`
+}
