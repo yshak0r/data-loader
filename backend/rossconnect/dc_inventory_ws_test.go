@@ -101,3 +101,25 @@ func TestExecuteDcInventoryWsRowRoundTrip(t *testing.T) {
 		t.Errorf("message = %q", res.Message)
 	}
 }
+
+func TestMapDcInventoryWsResponseDetectsFailureMessageCodes(t *testing.T) {
+	m := &MethodResult{
+		Name:   ServiceDcIncrInventory,
+		Params: map[string]string{"ERROR_OCCURRED": "0"},
+		Tables: map[string][]map[string]string{
+			TableMessages: {
+				{
+					"RS_MESSAGE_NUMBER":   "P_22917",
+					"RS_MESSAGE_TEXT":     "No Update",
+					"RS_MESSAGE_SEVERITY": "0",
+					"RS_SORT_ORDER":       "1",
+				},
+			},
+		},
+	}
+	var out models.DcInventoryWsRowResult
+	MapDcInventoryWsResponse(m, ServiceDcIncrInventory, &out)
+	if out.Outcome != "fatal" {
+		t.Errorf("outcome = %q, want fatal when P_22917 is returned", out.Outcome)
+	}
+}

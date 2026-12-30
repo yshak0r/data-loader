@@ -98,8 +98,9 @@ func MapDcInventoryWsResponse(m *MethodResult, service string, out *models.DcInv
 	out.Messages = make([]models.RossMessage, 0, len(msgs))
 	hasFatalMsg := false
 	for _, r := range msgs {
+		num := strings.ToUpper(strings.TrimSpace(r["RS_MESSAGE_NUMBER"]))
 		sev := atoi(r["RS_MESSAGE_SEVERITY"])
-		if sev > 0 {
+		if sev > 0 || num == "P_02973" || num == "P_22917" || num == "P_22790" {
 			hasFatalMsg = true
 		}
 		out.Messages = append(out.Messages, models.RossMessage{
@@ -116,8 +117,6 @@ func MapDcInventoryWsResponse(m *MethodResult, service string, out *models.DcInv
 
 	if (errParam == "0" || errParam == "") && !hasFatalMsg {
 		out.Outcome = "info"
-	} else if hasRow {
-		out.Outcome = "fatal"
 	} else {
 		out.Outcome = "fatal"
 	}
