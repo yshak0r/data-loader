@@ -5,13 +5,13 @@ import { DashboardView } from '@/components/views/DashboardView';
 import { ImportAndGridView } from '@/components/views/ImportAndGridView';
 import { OrderGroupingView } from '@/components/views/OrderGroupingView';
 import { ExecutionView } from '@/components/views/ExecutionView';
+import { InventoryAdjustmentView } from '@/components/views/InventoryAdjustmentView';
 import { DocumentationView } from '@/components/views/DocumentationView';
 import { SqlScriptsView } from '@/components/views/SqlScriptsView';
 import { ConnectionDialog } from '@/components/modals/ConnectionDialog';
 import { CleanDatabaseDialog } from '@/components/modals/CleanDatabaseDialog';
 import { ClearStagedDataDialog } from '@/components/modals/ClearStagedDataDialog';
 import { ApplyPromotionsDialog } from '@/components/modals/ApplyPromotionsDialog';
-import { InventoryAdjustmentDialog } from '@/components/modals/InventoryAdjustmentDialog';
 import { RossConnectSettingsDialog } from '@/components/modals/RossConnectSettingsDialog';
 import { CustomTableDialog } from '@/components/modals/CustomTableDialog';
 import { ActivationModal } from '@/components/modals/ActivationModal';
@@ -90,7 +90,6 @@ export const App: React.FC = () => {
   const [isClearStagedDialogOpen, setIsClearStagedDialogOpen] = useState(false);
   const [rossConnectConfig, setRossConnectConfig] = useState<RossConnectConfig>(() => loadRossConnectConfig());
   const [isApplyPromotionsOpen, setIsApplyPromotionsOpen] = useState(false);
-  const [isInventoryAdjustmentOpen, setIsInventoryAdjustmentOpen] = useState(false);
   const [isRossConnectSettingsOpen, setIsRossConnectSettingsOpen] = useState(false);
   const [lastPromotionSummary, setLastPromotionSummary] = useState<string>('');
   const [lastInventoryAdjustmentSummary, setLastInventoryAdjustmentSummary] = useState<string>('');
@@ -909,7 +908,7 @@ export const App: React.FC = () => {
               onOpenCleanDialog={() => setIsCleanDialogOpen(true)}
               onOpenClearStagedDialog={() => setIsClearStagedDialogOpen(true)}
               onOpenApplyPromotions={() => setIsApplyPromotionsOpen(true)}
-              onOpenInventoryAdjustment={() => setIsInventoryAdjustmentOpen(true)}
+              onOpenInventoryAdjustment={() => setCurrentTab('adjustments')}
               onOpenRossConnectSettings={() => setIsRossConnectSettingsOpen(true)}
               rossConnectConfigured={isRossConnectConfigured(rossConnectConfig)}
               lastPromotionSummary={lastPromotionSummary}
@@ -976,6 +975,15 @@ export const App: React.FC = () => {
               totalRows={totalRows}
               isLoading={isLoading}
               onRefresh={() => refreshGridData()}
+            />
+          )}
+
+          {currentTab === 'adjustments' && domain === 'inventory' && (
+            <InventoryAdjustmentView
+              config={rossConnectConfig}
+              companyCode={dbConfig.companyCode}
+              onOpenSettings={() => setIsRossConnectSettingsOpen(true)}
+              onComplete={handleInventoryAdjustmentComplete}
             />
           )}
 
@@ -1088,14 +1096,6 @@ export const App: React.FC = () => {
             `[Promotions] ${res.message}`
           );
         }}
-      />
-      <InventoryAdjustmentDialog
-        open={isInventoryAdjustmentOpen}
-        onOpenChange={setIsInventoryAdjustmentOpen}
-        config={rossConnectConfig}
-        companyCode={dbConfig.companyCode}
-        onOpenSettings={() => setIsRossConnectSettingsOpen(true)}
-        onComplete={handleInventoryAdjustmentComplete}
       />
       <RossConnectSettingsDialog
         open={isRossConnectSettingsOpen}

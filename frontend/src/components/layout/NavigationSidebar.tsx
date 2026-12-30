@@ -13,6 +13,7 @@ import {
   Unplug,
   ShoppingCart,
   Layers,
+  ArrowUpDown,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { useTheme } from '@/lib/theme';
@@ -24,6 +25,7 @@ export type NavTab =
   | 'errors'
   | 'lpns'
   | 'execution'
+  | 'adjustments'
   | 'scripts'
   | 'docs';
 
@@ -83,6 +85,15 @@ export const NavigationSidebar: React.FC<NavigationSidebarProps> = ({
         label: 'Simulate & Load',
         icon: PlayCircle,
       },
+      ...(domain === 'inventory'
+        ? [
+            {
+              id: 'adjustments' as NavTab,
+              label: 'Inventory Adjustment',
+              icon: ArrowUpDown,
+            },
+          ]
+        : []),
       {
         id: 'scripts',
         label: 'SQL Scripts Config',
