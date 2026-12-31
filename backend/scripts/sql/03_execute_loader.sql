@@ -1,54 +1,67 @@
 /* ============================================================================
-   COMPLETE LOADER - RECORD-LEVEL TRACKING, PER-RECORD TRANSACTIONS
-   ----------------------------------------------------------------------------
-   Source : KAS_DC_LOADS rows with STATUS_FLAG = 'V' in DATA_CAPTURE_IN_USE warehouses
-   Tracker: #LOAD_TRACK (temp table, one row per source record, one column per
-            target table). Column values:
-              NOT_REQUIRED  table does not apply to this record
-              PENDING       required, not finished yet
-              SUCCESS       inserted/updated and verified, record committed
-              FAILED        this is the insert/update that raised the error
-              ROLLED_BACK   succeeded inside the transaction, then undone
-              NOT_ATTEMPTED required, but never reached (earlier step failed)
+COMPLETE LOADER - RECORD-LEVEL TRACKING, PER-RECORD TRANSACTIONS
+----------------------------------------------------------------------------
+Source : KAS_DC_LOADS rows with STATUS_FLAG = 'V' in DATA_CAPTURE_IN_USE warehouses
+Tracker: #LOAD_TRACK (temp table, one row per source record, one column per
+target table). Column values:
+NOT_REQUIRED  table does not apply to this record
+PENDING       required, not finished yet
+SUCCESS       inserted/updated and verified, record committed
+FAILED        this is the insert/update that raised the error
+ROLLED_BACK   succeeded inside the transaction, then undone
+NOT_ATTEMPTED required, but never reached (earlier step failed)
 
-   Each source record is processed in its OWN transaction (TRY/CATCH):
-     - all target tables succeed + verification passes -> KAS_DC_LOADS 'P' / 'Populated'
-     - any failure -> ROLLBACK of that record only -> 'F' / 'Failed to populate due to: ...'
-   Records are processed one at a time, so a failure never touches other records.
+Each source record is processed in its OWN transaction (TRY/CATCH):
+- all target tables succeed + verification passes -> KAS_DC_LOADS 'P' / 'Populated'
+- any failure -> ROLLBACK of that record only -> 'F' / 'Failed to populate due to: ...'
+Records are processed one at a time, so a failure never touches other records.
 
-   HISTORY (INV_TRANSACTIONS / INV_TRANSACTION_LINES) is written inside the same per-record loop, right AFTER the
-   inventory record is committed as 'P', in its own small transaction + TRY/CATCH. A history failure never rolls back
-   the inventory load and never changes the record's 'P' status; it is only reported in the tracker history columns.
+HISTORY (INV_TRANSACTIONS / INV_TRANSACTION_LINES) is written inside the same per-record loop, right AFTER the
+inventory record is committed as 'P', in its own small transaction + TRY/CATCH. A history failure never rolls back
+the inventory load and never changes the record's 'P' status; it is only reported in the tracker history columns.
 
-   This is ONE batch on purpose (no GO): variables and the table variable that
-   survives ROLLBACK must live across the whole run.
-   ========================================================================== */
+This is ONE batch on purpose (no GO): variables and the table variable that
+survives ROLLBACK must live across the whole run.
+========================================================================== */
 SET NOCOUNT ON;
+
 SET XACT_ABORT ON;
 
 -- ---------------------------------------------------------------------------
 -- 0. Assign unique line numbers per plate in the staging table
 --    (offset by the lines the plate already has, so a re-run after a partial load cannot collide)
 -- ---------------------------------------------------------------------------
-WITH N AS (
-    SELECT s.DC_LICENSE_PLATE_LINE,
-           ROW_NUMBER() OVER (
-               PARTITION BY s.COMPANY_CODE, s.DC_LICENSE_PLATE_ID
-               ORDER BY s.GEM_DBKEY
-           )
-           -- continue after the lines this plate already has (e.g. populated by an earlier run),
-           -- so re-loading only the failed rows never reuses a line number
-           + ISNULL((SELECT MAX(L.DC_LICENSE_PLATE_LINE)
-                     FROM DC_LICENSE_PLATE_LINES L
-                     WHERE L.COMPANY_CODE = s.COMPANY_CODE
-                       AND L.DC_LICENSE_PLATE_ID = s.DC_LICENSE_PLATE_ID), 0) AS rn
-    FROM KAS_DC_LOADS s
-    WHERE s.STATUS_FLAG = 'V'
-      AND s.WAREHOUSE IN (SELECT WC.WAREHOUSE
-                          FROM WAREHOUSE_CONTROLS WC
-                          WHERE WC.DATA_CAPTURE_IN_USE = 'Y')
-)
-UPDATE N SET DC_LICENSE_PLATE_LINE = rn;
+WITH
+    N AS (
+        SELECT s.DC_LICENSE_PLATE_LINE, ROW_NUMBER() OVER (
+                PARTITION BY
+                    s.COMPANY_CODE, s.DC_LICENSE_PLATE_ID
+                ORDER BY s.GEM_DBKEY
+            )
+            -- continue after the lines this plate already has (e.g. populated by an earlier run),
+            -- so re-loading only the failed rows never reuses a line number
+            + ISNULL(
+                (
+                    SELECT MAX(L.DC_LICENSE_PLATE_LINE)
+                    FROM DC_LICENSE_PLATE_LINES L
+                    WHERE
+                        L.COMPANY_CODE = s.COMPANY_CODE
+                        AND L.DC_LICENSE_PLATE_ID = s.DC_LICENSE_PLATE_ID
+                ), 0
+            ) AS rn
+        FROM KAS_DC_LOADS s
+        WHERE
+            s.STATUS_FLAG = 'V'
+            AND s.WAREHOUSE IN (
+                SELECT WC.WAREHOUSE
+                FROM WAREHOUSE_CONTROLS WC
+                WHERE
+                    WC.DATA_CAPTURE_IN_USE = 'Y'
+            )
+    )
+UPDATE N
+SET
+    DC_LICENSE_PLATE_LINE = rn;
 
 -- ---------------------------------------------------------------------------
 -- 1. Constants / variables
@@ -89,6 +102,16 @@ DECLARE @Q_ODL           INT;
 DECLARE @Q_DOC_REF       VARCHAR(30);   -- DC_LICENSE_PLATE_LINES.DOC_REFERENCE (movement code transaction number)
 -- FIX 2: tolerance for quantity comparisons (rounding to the column scale)
 DECLARE @QtyTol          DECIMAL(28,10) = 0.0001;
+-- BIN_LOCATION_DETAILS quantity / weight / volume (LB_S_L_WTVOL rules)
+DECLARE @BinQty  DECIMAL(28,10), @BinWt DECIMAL(28,10), @BinVol DECIMAL(28,10);
+-- new bin rows take the product-unit value, unconverted (as ROSS does)
+DECLARE @NewWt   DECIMAL(28,10), @NewVol DECIMAL(28,10);
+-- Stored values of IC_WEIGHT_FROM_CONTROL / IC_VOLUME_FROM_CONTROL.
+-- Codes as listed in IC_WTVOL_FROM_CONTROL_CODES.
+DECLARE @WvFixed     VARCHAR(10) = 'F';    -- IC_WTVOL_FIXED
+DECLARE @WvActual    VARCHAR(10) = 'A';   -- IC_WTVOL_ACTUAL
+DECLARE @WvInventory VARCHAR(10) = 'I';   -- IC_WTVOL_INVENTORY
+DECLARE @WvPackaged  VARCHAR(10) = 'P';   -- IC_WTVOL_PACKAGED
 
 DECLARE @Cat          VARCHAR(2);
 DECLARE @HasBin       BIT;
@@ -167,41 +190,94 @@ INSERT INTO #LOAD_TRACK
      PART_CODE, IC_LOT_NUMBER, IC_STATUS_CODE, PRODUCT_CATEGORY, DC_LICENSE_PLATES, DC_LICENSE_PLATE_LINES, IC_BIN_DETAIL_STATUS, IC_LOT_STATUS, IC_PRODUCT_STATUS, PART_BATCHES, BIN_LOCATION_DETAILS, DC_LICENSE_PLATE_LINE_DETAILS, IC_QUALITY_DOCS, IC_QUALITY_DOC_LINES, IC_QUALITY_DOC_LINE_DETAILS)
 SELECT K.GEM_DBKEY, K.COMPANY_CODE, K.DC_LICENSE_PLATE_ID, K.DC_LICENSE_PLATE_LINE, K.WAREHOUSE,
        K.PART_CODE, K.IC_LOT_NUMBER, K.IC_STATUS_CODE, X.CAT,
-       CASE WHEN X.CAT IS NULL THEN 'NOT_ATTEMPTED' ELSE 'PENDING' END,                                   -- DC_LICENSE_PLATES
-       CASE WHEN X.CAT IS NULL THEN 'NOT_ATTEMPTED' ELSE 'PENDING' END,                                   -- DC_LICENSE_PLATE_LINES
-       CASE WHEN X.CAT IS NOT NULL AND ISNULL(K.BIN_LOCATION,'')   <> '' THEN 'PENDING' ELSE 'NOT_REQUIRED' END,  -- IC_BIN_DETAIL_STATUS
-       CASE WHEN X.CAT IS NOT NULL AND ISNULL(K.IC_LOT_NUMBER,'')  <> '' THEN 'PENDING' ELSE 'NOT_REQUIRED' END,  -- IC_LOT_STATUS
-       CASE WHEN X.CAT IS NOT NULL THEN 'PENDING' ELSE 'NOT_REQUIRED' END,                                -- IC_PRODUCT_STATUS
-       CASE WHEN X.CAT IS NOT NULL AND ISNULL(K.IC_LOT_NUMBER,'')  <> '' THEN 'PENDING' ELSE 'NOT_REQUIRED' END,  -- PART_BATCHES
-       CASE WHEN X.CAT IS NOT NULL AND ISNULL(K.BIN_LOCATION,'')   <> '' THEN 'PENDING' ELSE 'NOT_REQUIRED' END,  -- BIN_LOCATION_DETAILS
-       Q.QREQ, Q.QREQ, Q.QREQ, Q.QREQ   -- DC_LICENSE_PLATE_LINE_DETAILS, IC_QUALITY_DOCS, IC_QUALITY_DOC_LINES, IC_QUALITY_DOC_LINE_DETAILS
-FROM KAS_DC_LOADS K
-LEFT JOIN PRODUCT_MASTER PM ON PM.PART_CODE = K.PART_CODE
-CROSS APPLY (SELECT CASE WHEN PM.IC_PRODUCT_UOM_CONTROL = 'S' AND PM.IC_PACKAGED_PRODUCT = 'N' THEN 'SN'
-                         WHEN PM.IC_PRODUCT_UOM_CONTROL = 'S' AND PM.IC_PACKAGED_PRODUCT = 'Y' THEN 'SP'
-                         WHEN PM.IC_PRODUCT_UOM_CONTROL = 'P' AND PM.IC_PACKAGED_PRODUCT = 'N' THEN 'PN'
-                    END AS CAT) X
-CROSS APPLY (SELECT CASE WHEN X.CAT IS NOT NULL
-                          AND K.IC_STATUS_CODE IN ('QC','QR','CQC')
-                          AND NOT EXISTS (SELECT 1 FROM DC_LICENSE_PLATE_LINE_DETAILS d
-                                          WHERE d.COMPANY_CODE = K.COMPANY_CODE
-                                            AND d.DC_LICENSE_PLATE_ID = K.DC_LICENSE_PLATE_ID
-                                            AND d.DC_LICENSE_PLATE_LINE = K.DC_LICENSE_PLATE_LINE)
-                         THEN 'PENDING' ELSE 'NOT_REQUIRED' END AS QREQ) Q
-WHERE K.STATUS_FLAG = 'V'
-  AND K.WAREHOUSE IN (SELECT WC.WAREHOUSE FROM WAREHOUSE_CONTROLS WC WHERE WC.DATA_CAPTURE_IN_USE = 'Y');
+       CASE WHEN X.CAT IS NULL THEN 'NOT_ATTEMPTED' ELSE 'PENDING' END
+
+, -- DC_LICENSE_PLATES
+CASE
+    WHEN X.CAT IS NULL THEN 'NOT_ATTEMPTED'
+    ELSE 'PENDING'
+END, -- DC_LICENSE_PLATE_LINES
+CASE
+    WHEN X.CAT IS NOT NULL
+    AND ISNULL(K.BIN_LOCATION, '') <> '' THEN 'PENDING'
+    ELSE 'NOT_REQUIRED'
+END, -- IC_BIN_DETAIL_STATUS
+CASE
+    WHEN X.CAT IS NOT NULL
+    AND ISNULL(K.IC_LOT_NUMBER, '') <> '' THEN 'PENDING'
+    ELSE 'NOT_REQUIRED'
+END, -- IC_LOT_STATUS
+CASE
+    WHEN X.CAT IS NOT NULL THEN 'PENDING'
+    ELSE 'NOT_REQUIRED'
+END, -- IC_PRODUCT_STATUS
+CASE
+    WHEN X.CAT IS NOT NULL
+    AND ISNULL(K.IC_LOT_NUMBER, '') <> '' THEN 'PENDING'
+    ELSE 'NOT_REQUIRED'
+END, -- PART_BATCHES
+CASE
+    WHEN X.CAT IS NOT NULL
+    AND ISNULL(K.BIN_LOCATION, '') <> '' THEN 'PENDING'
+    ELSE 'NOT_REQUIRED'
+END, -- BIN_LOCATION_DETAILS
+Q.QREQ,
+Q.QREQ,
+Q.QREQ,
+Q.QREQ -- DC_LICENSE_PLATE_LINE_DETAILS, IC_QUALITY_DOCS, IC_QUALITY_DOC_LINES, IC_QUALITY_DOC_LINE_DETAILS
+FROM
+    KAS_DC_LOADS K
+    LEFT JOIN PRODUCT_MASTER PM ON PM.PART_CODE = K.PART_CODE
+    CROSS APPLY (
+        SELECT
+            CASE
+                WHEN PM.IC_PRODUCT_UOM_CONTROL = 'S'
+                AND PM.IC_PACKAGED_PRODUCT = 'N' THEN 'SN'
+                WHEN PM.IC_PRODUCT_UOM_CONTROL = 'S'
+                AND PM.IC_PACKAGED_PRODUCT = 'Y' THEN 'SP'
+                WHEN PM.IC_PRODUCT_UOM_CONTROL = 'P'
+                AND PM.IC_PACKAGED_PRODUCT = 'N' THEN 'PN'
+            END AS CAT
+    ) X
+    CROSS APPLY (
+        SELECT
+            CASE
+                WHEN X.CAT IS NOT NULL
+                AND K.IC_STATUS_CODE IN ('QC', 'QR', 'CQC')
+                AND NOT EXISTS (
+                    SELECT 1
+                    FROM DC_LICENSE_PLATE_LINE_DETAILS d
+                    WHERE
+                        d.COMPANY_CODE = K.COMPANY_CODE
+                        AND d.DC_LICENSE_PLATE_ID = K.DC_LICENSE_PLATE_ID
+                        AND d.DC_LICENSE_PLATE_LINE = K.DC_LICENSE_PLATE_LINE
+                ) THEN 'PENDING'
+                ELSE 'NOT_REQUIRED'
+            END AS QREQ
+    ) Q
+WHERE
+    K.STATUS_FLAG = 'V'
+    AND K.WAREHOUSE IN (
+        SELECT WC.WAREHOUSE
+        FROM WAREHOUSE_CONTROLS WC
+        WHERE
+            WC.DATA_CAPTURE_IN_USE = 'Y'
+    );
 
 -- GEM_DBKEY identifies each record everywhere below: it must exist and be unique
 IF EXISTS (SELECT 1 FROM #LOAD_TRACK WHERE GEM_DBKEY IS NULL)
     THROW 51050, 'KAS_DC_LOADS has rows with a NULL GEM_DBKEY. The loader identifies records by GEM_DBKEY, so fix those rows first.', 1;
+
 IF EXISTS (SELECT 1 FROM #LOAD_TRACK GROUP BY GEM_DBKEY HAVING COUNT(*) > 1)
     THROW 51051, 'KAS_DC_LOADS has duplicate GEM_DBKEY values. The loader identifies records by GEM_DBKEY, so it must be unique.', 1;
 
 -- Fix the processing order once, so the loop walks the records instead of re-sorting them every time
-;WITH S AS (SELECT SEQ, ROW_NUMBER() OVER (ORDER BY COMPANY_CODE, DC_LICENSE_PLATE_ID,
+;
+WITH S AS (SELECT SEQ, ROW_NUMBER() OVER (ORDER BY COMPANY_CODE, DC_LICENSE_PLATE_ID,
                                                     DC_LICENSE_PLATE_LINE, GEM_DBKEY) AS rn
             FROM #LOAD_TRACK)
 UPDATE S SET SEQ = rn;
+
 CREATE UNIQUE CLUSTERED INDEX IX_LT_SEQ ON #LOAD_TRACK (SEQ);
 CREATE UNIQUE INDEX IX_LT_KEY ON #LOAD_TRACK (GEM_DBKEY);
 
@@ -365,8 +441,25 @@ BEGIN
             FROM #R r JOIN PRODUCT_MASTER PM ON PM.PART_CODE = r.PART_CODE;
 
         IF @Cat = 'SP' AND EXISTS (SELECT 1 FROM #R
-                                   WHERE NULLIF(LTRIM(RTRIM(INV_UOM)), '') IS NULL OR INV_QTY IS NULL)
-            THROW 51031, 'Packaged part: IC_UNIT_CAPACITY is blank or the UOM conversion returned NULL.', 1;
+                                   WHERE NULLIF(LTRIM(RTRIM(INV_UOM)), '') IS NULL OR INV_QTY IS NULL OR INV_QTY = -999999)
+            THROW 51031, 'Packaged part: IC_UNIT_CAPACITY is blank or the UOM conversion failed.', 1;
+
+        IF @Cat = 'SP'
+        BEGIN
+                -- round the converted quantity to the unit's IC_DECIMALS before anything is written
+                DECLARE @RoundMode INT = 0;          -- 0 = nearest, 1 = drop the fraction
+                UPDATE r SET r.INV_QTY = ROUND(r.INV_QTY, U.IC_DECIMALS, @RoundMode)
+                FROM #R r JOIN IC_PRODUCT_MASTER_UNITS U
+                  ON U.COMPANY_CODE = r.COMPANY_CODE AND U.PART_CODE = r.PART_CODE
+                 AND U.UNIT_OF_MEASURE = r.INV_UOM AND U.IC_PRODUCT_UOM_TYPE = 'I';
+
+                IF EXISTS (SELECT 1 FROM #R WHERE INV_QTY = 0)
+                BEGIN
+                    DECLARE @ZeroMsg NVARCHAR(200);
+                    SELECT @ZeroMsg = N'1, FATAL, P_90422, Zero costing quantity found for ' + INV_UOM FROM #R;
+                    THROW 51076, @ZeroMsg, 1;
+                END;
+        END;
 
         IF @Cat = 'PN'                                       -- SLBS = LBS * ACTBRX / STDBRX (Brix formula)
         BEGIN
@@ -405,7 +498,7 @@ BEGIN
             IF EXISTS (SELECT 1 FROM #R WHERE CONV_MATCHES > 1)
                 THROW 51034, 'More than one different formula-driven UOM conversion matches this part/lot/UOM; the target unit and quantity are ambiguous.', 1;
 
-            IF EXISTS (SELECT 1 FROM #R WHERE INV_UOM IS NULL OR INV_QTY IS NULL)
+            IF EXISTS (SELECT 1 FROM #R WHERE INV_UOM IS NULL OR INV_QTY IS NULL OR INV_QTY = -999999)
                 THROW 51030, 'No usable formula-driven UOM conversion (PART_UOM_CONVERSIONS / SYS_FORMULA_DEFINITIONS / IC_PRODUCT_CHARACTERISTICS default or IC_LOT_CHARACTERISTICS value; STDBRX must be non-zero) for this part/lot/UOM.', 1;
         END;
 
@@ -889,6 +982,100 @@ SELECT
         IF @HasBin = 1
         BEGIN
             SET @Step = N'BIN_LOCATION_DETAILS';
+            DECLARE @CapUom VARCHAR(50), @WtCtl VARCHAR(10), @WtFrom VARCHAR(50), @WtPer DECIMAL(28,10), @WtUom VARCHAR(50),
+                    @VolCtl VARCHAR(10), @VolFrom VARCHAR(50), @VolPer DECIMAL(28,10), @VolUom VARCHAR(50),
+                    @BinWtUom VARCHAR(50), @BinVolUom VARCHAR(50), @SrcQty DECIMAL(28,10);
+
+            SELECT @CapUom = PM.IC_UNIT_CAPACITY,
+                   @WtCtl  = ISNULL(PM.IC_WEIGHT_FROM_CONTROL, ''), @WtFrom = PM.IC_UNIT_WEIGHT_FROM,
+                   @WtPer  = ISNULL(PM.WEIGHT_GROSS, 0),            @WtUom  = PM.WEIGHT_UOM,
+                   @VolCtl = ISNULL(PM.IC_VOLUME_FROM_CONTROL, ''), @VolFrom = PM.IC_UNIT_VOLUME_FROM,
+                   @VolPer = ISNULL(PM.CUBIC_SIZE, 0),              @VolUom = PM.CUBIC_SIZE_UOM,
+                   @BinWtUom = ISNULL(B.WEIGHT_UOM, ''),            @BinVolUom = ISNULL(B.CUBIC_SIZE_UOM, '')
+            FROM #R r
+            JOIN PRODUCT_MASTER PM ON PM.COMPANY_CODE = r.COMPANY_CODE AND PM.PART_CODE = r.PART_CODE
+            LEFT JOIN BIN_LOCATIONS B ON B.COMPANY_CODE = r.COMPANY_CODE AND B.WAREHOUSE = r.WAREHOUSE
+                                     AND B.BIN_LOCATION = r.BIN_LOCATION;
+
+            -- as ROSS: infinite-capacity bins are never converted
+            SELECT @BinWtUom  = CASE WHEN B.INFINITE_CAPACITY_WEIGHT = 'Y' THEN '' ELSE @BinWtUom END,
+                   @BinVolUom = CASE WHEN B.INFINITE_CAPACITY_VOLUME = 'Y' THEN '' ELSE @BinVolUom END
+            FROM #R r JOIN BIN_LOCATIONS B ON B.COMPANY_CODE = r.COMPANY_CODE AND B.WAREHOUSE = r.WAREHOUSE
+                                          AND B.BIN_LOCATION = r.BIN_LOCATION;
+
+            -- QTY_IN_BIN is held in the capacity unit (packaged parts: the converted quantity, not the pack count)
+            SET @BinQty = NULL;
+            SELECT @BinQty = QTY FROM #RU WHERE UOM = @CapUom AND UOM_TYPE = 'I';
+            IF @BinQty IS NULL
+                THROW 51070, 'No quantity in the capacity unit (IC_UNIT_CAPACITY) for this record.', 1;
+
+            -- one pass for weight (@M = 1), one for volume (@M = 2), as in LB_S_L_WTVOL
+            DECLARE @M INT, @Ctl VARCHAR(10), @From VARCHAR(50), @Per DECIMAL(28,10), @Uom VARCHAR(50),
+                    @BinUom VARCHAR(50), @SrcUom VARCHAR(50), @Val DECIMAL(28,10);
+            SET @M = 1;
+            WHILE @M <= 2
+            BEGIN
+                SELECT @Ctl    = CASE @M WHEN 1 THEN @WtCtl    ELSE @VolCtl    END,
+                       @From   = CASE @M WHEN 1 THEN @WtFrom   ELSE @VolFrom   END,
+                       @Per    = CASE @M WHEN 1 THEN @WtPer    ELSE @VolPer    END,
+                       @Uom    = CASE @M WHEN 1 THEN @WtUom    ELSE @VolUom    END,
+                       @BinUom = CASE @M WHEN 1 THEN @BinWtUom ELSE @BinVolUom END;
+                SELECT @Val = 0, @SrcQty = NULL, @SrcUom = NULL;
+                IF @M = 1 SET @NewWt = 0 ELSE SET @NewVol = 0;
+
+                IF @Ctl <> ''
+                BEGIN
+                    IF @Ctl = @WvPackaged
+                    BEGIN
+                        -- first quantity held in a pack unit, otherwise the capacity unit quantity
+                        SELECT TOP (1) @SrcQty = V.QTY, @SrcUom = V.UOM
+                        FROM #R r CROSS APPLY (VALUES (1, r.UOM_1, r.QTY_1), (2, r.UOM_2, r.QTY_2), (3, r.INV_UOM, r.INV_QTY)) V (N, UOM, QTY)
+                        WHERE EXISTS (SELECT 1 FROM IC_PRODUCT_MASTER_UNITS U
+                                      WHERE U.COMPANY_CODE = r.COMPANY_CODE AND U.PART_CODE = r.PART_CODE
+                                        AND U.IC_PRODUCT_UOM_TYPE = 'P' AND U.UNIT_OF_MEASURE = V.UOM)
+                        ORDER BY V.N;
+                        IF @SrcUom IS NULL
+                            SELECT @SrcQty = @BinQty, @SrcUom = @CapUom;
+                    END
+                    ELSE IF @Ctl IN (@WvFixed, @WvActual, @WvInventory)
+                    BEGIN
+                        -- ACTUAL reads the quantity held in the weight/volume unit; FIXED and INVENTORY read the FROM unit
+                        SELECT TOP (1) @SrcQty = V.QTY, @SrcUom = V.UOM
+                        FROM #R r CROSS APPLY (VALUES (1, r.UOM_1, r.QTY_1), (2, r.UOM_2, r.QTY_2), (3, r.INV_UOM, r.INV_QTY)) V (N, UOM, QTY)
+                        WHERE V.UOM = CASE WHEN @Ctl = @WvActual THEN @Uom ELSE @From END
+                        ORDER BY V.N;
+                    END
+                    ELSE
+                        THROW 51071, 'Unknown or not yet configured weight/volume method (see the @Wv... values).', 1;
+
+                    IF @SrcQty IS NULL
+                        THROW 51072, 'No quantity in the unit required by the weight/volume method.', 1;
+
+                    SET @Val = CASE WHEN @Ctl = @WvFixed THEN @SrcQty * @Per ELSE @SrcQty END;
+
+                    -- INVENTORY / PACKAGED: convert to the product's weight or volume unit
+                    IF (@Ctl = @WvInventory OR @Ctl = @WvPackaged) AND @Val <> 0 AND @SrcUom <> ISNULL(@Uom, '')
+                        SELECT @Val = FIN.RS_UOM_CONVERSION(r.COMPANY_CODE, r.PART_CODE, @SrcUom, @Uom, @Val) FROM #R r;
+                    IF @Val IS NULL OR @Val = -999999   -- -999999 = no conversion found
+                        THROW 51073, 'Weight/volume unit conversion failed (check product and bin units).', 1;
+
+                    IF @M = 1 SET @NewWt = @Val ELSE SET @NewVol = @Val;
+
+                    -- convert to the bin's unit only when adding to an existing bin row
+                    IF @Val <> 0 AND @BinUom <> '' AND @BinUom <> ISNULL(@Uom, '')
+                       AND EXISTS (SELECT 1 FROM BIN_LOCATION_DETAILS D JOIN #R r
+                                     ON D.COMPANY_CODE = r.COMPANY_CODE AND D.WAREHOUSE = r.WAREHOUSE
+                                    AND D.BIN_LOCATION = r.BIN_LOCATION AND D.PART_CODE = r.PART_CODE
+                                    AND ISNULL(D.IC_LOT_NUMBER,'') = r.IC_LOT_NUMBER)
+                        SELECT @Val = FIN.RS_UOM_CONVERSION(r.COMPANY_CODE, r.PART_CODE, @Uom, @BinUom, @Val) FROM #R r;
+
+                    IF @Val IS NULL OR @Val = -999999   -- -999999 = no conversion found
+                        THROW 51073, 'Weight/volume unit conversion failed (check product and bin units).', 1;
+                END;
+
+                IF @M = 1 SET @BinWt = @Val ELSE SET @BinVol = @Val;
+                SET @M += 1;
+            END;
             -- 1) AMBIGUITY GUARD (replaces the old 'row already exists' error): an existing row is now ADDED TO, like ROSS does.
             --    Only stop if the key matches more than one row, because then it is unclear which row should receive the quantity.
             IF EXISTS (SELECT 1 FROM BIN_LOCATION_DETAILS T
@@ -899,7 +1086,10 @@ SELECT
                 THROW 51047, 'Ambiguous: BIN_LOCATION_DETAILS holds more than one row for this company/warehouse/bin/part/lot, so the quantity cannot be added safely.', 1;
 
             -- 2) existing row (from an earlier run OR created earlier in this run): add the quantity
-            UPDATE T SET T.QTY_IN_BIN = T.QTY_IN_BIN + ISNULL(r.QTY_1, 0)
+            UPDATE T SET T.QTY_IN_BIN   = T.QTY_IN_BIN + @BinQty,
+                         T.MH_CONVERSION_FACTOR = ISNULL(T.MH_CONVERSION_FACTOR, 0) + @BinQty,
+                         T.WEIGHT_GROSS = ISNULL(T.WEIGHT_GROSS, 0) + @BinWt,
+                         T.CUBIC_SIZE   = ISNULL(T.CUBIC_SIZE, 0) + @BinVol
             FROM BIN_LOCATION_DETAILS T
             JOIN #R r ON T.COMPANY_CODE = r.COMPANY_CODE AND T.WAREHOUSE = r.WAREHOUSE
                       AND T.BIN_LOCATION = r.BIN_LOCATION AND T.PART_CODE = r.PART_CODE
@@ -912,13 +1102,13 @@ SELECT
              SYSTEM_DATE, BATCH_DATE, MH_UNIT, MH_CONVERSION_FACTOR, USERNAME, IC_LOT_NUMBER, QTY_IN_BIN,
              IC_LOT_SEQUENCE, IC_LAST_SPOT_COUNT_DATE, IC_LAST_CYCLE_COUNT_DATE, IC_LAST_PHYSICAL_COUNT_DATE)
             SELECT r.COMPANY_CODE, r.WAREHOUSE, r.BIN_LOCATION, r.PART_CODE, 0, 0, 0,
-                   '1858-11-17', 0, 0, GETDATE(),
+                   '1858-11-17', @NewVol, @NewWt, GETDATE(),
                    ISNULL(PB.RECEIVED_DATE, ''),
                    CASE r.CAT WHEN 'SN' THEN ISNULL(PB.BEST_BEFORE_DATE, '1858-11-17')
                               WHEN 'SP' THEN ISNULL(PB.BEST_BEFORE_DATE, '')
                               ELSE PB.BEST_BEFORE_DATE END,
-                   GETDATE(), ISNULL(PB.BATCH_DATE, ''), '', 0, '', r.IC_LOT_NUMBER, ISNULL(r.QTY_1, 0),
-                   0, '18581117', '18581117', '18581117'
+                   GETDATE(), ISNULL(PB.BATCH_DATE, ''), '', @BinQty, '', r.IC_LOT_NUMBER, @BinQty,
+                   0, '', '', ''
             FROM #R r
             OUTER APPLY (SELECT MIN(B.RECEIVED_DATE) AS RECEIVED_DATE, MIN(B.BEST_BEFORE_DATE) AS BEST_BEFORE_DATE,
                                 MIN(B.BATCH_DATE) AS BATCH_DATE
